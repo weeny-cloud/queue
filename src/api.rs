@@ -450,7 +450,9 @@ fn single(
     let handle = text(p, "ReceiptHandle")?;
     let seq: Option<i64> = c
         .prepare_cached(
-            "SELECT seq FROM messages WHERE q=? AND receipt=? AND ready>? AND expires>?",
+            // The range on ready can otherwise win the query planner's cost
+            // estimate and scan every held lease for a single acknowledgement.
+            "SELECT seq FROM messages INDEXED BY receipts WHERE q=? AND receipt=? AND ready>? AND expires>?",
         )?
         .query_row(params![q, handle, now, now], |r| r.get(0))
         .optional()?;
