@@ -5,7 +5,7 @@ mkdir -p /fixture/root/bin /fixture/root/dev /fixture/root/data /fixture/root/pr
 cp /bin/busybox /fixture/root/bin/
 ln -s busybox /fixture/root/bin/sh
 cp /fixture/init /fixture/root/init
-for mod in virtio_pci virtio_mmio virtio_blk virtio_net ext4; do
+for mod in virtio_pci virtio_mmio virtio_blk virtio_net crc32c_generic ext4; do
   modprobe --set-version "$k" --show-depends "$mod" | while read -r action file opts; do
     if [ "$action" = insmod ]; then cp --parents "$file" /fixture/root; fi
   done

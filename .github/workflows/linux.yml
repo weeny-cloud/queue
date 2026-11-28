@@ -8,6 +8,7 @@ permissions:
   contents: read
 jobs:
   verify:
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
     strategy:
       fail-fast: false
       matrix:
@@ -66,11 +67,11 @@ jobs:
           path: bench/runs/linux
 
   qualification:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[qualify-linux]'))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[qualify-linux]') || contains(github.event.head_commit.message, '[qualify-vm]')))
     strategy:
       fail-fast: false
       matrix:
-        suite: [vm, sqlite, segments]
+        suite: ${{ fromJSON(contains(github.event.head_commit.message, '[qualify-vm]') && '["vm"]' || '["vm","sqlite","segments"]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:
