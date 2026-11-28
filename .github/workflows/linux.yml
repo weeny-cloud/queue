@@ -64,3 +64,33 @@ jobs:
           name: native-linux-measurements
           path: bench/runs/linux
 
+  qualification:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[qualify-linux]'))
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [vm, sqlite, segments]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: bench/go.mod
+          cache-dependency-path: bench/go.sum
+      - run: bash bench/build.sh
+      - run: python3 -m venv .venv && .venv/bin/pip install boto3
+      - run: |
+          if [[ "$SUITE" = vm ]]; then
+            VM=1 FULL_DISK=0 BACKLOG=0 bash tests/qualify.sh
+          else
+            VM=0 MODES="$SUITE" bash tests/qualify.sh
+          fi
+        env:
+          PYTHON: .venv/bin/python
+          SUITE: ${{ matrix.suite }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qualification-${{ matrix.suite }}
+          path: bench/runs/qualification
