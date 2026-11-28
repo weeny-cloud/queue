@@ -31,6 +31,7 @@ jobs:
           python3 -m venv .venv
           .venv/bin/pip install boto3
           npm ci --prefix tests
+          .venv/bin/python tests/restore.py target/weeny-queue-linux-${{ matrix.arch }}
           .venv/bin/python tests/tls.py target/weeny-queue-linux-${{ matrix.arch }}
           .venv/bin/python tests/crash.py --binary target/queue-linux-bench
           .venv/bin/python tests/crash.py --binary target/queue-linux-bench --segments

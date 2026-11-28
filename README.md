@@ -4,7 +4,7 @@ A single-node work queue for Linux. Send a job with an existing SQS client, give
 
 ## Run a worker against it
 
-Build with stable Rust using `cargo build --release --locked`, or download a Linux binary from the repository's release artifacts. Make the binary executable and run:
+Build with stable Rust using `cargo build --release --locked`, or download a Linux binary from the [alpha releases](https://github.com/weeny-cloud/queue/releases). Make the binary executable and run:
 
 ```sh
 weeny-queue serve --data-dir ./queue-data
@@ -27,7 +27,7 @@ The default loopback listener accepts fixture credentials for local development.
 
 ## What survives
 
-Sends, leases, deletes and moves to a dead-letter queue are committed before their success responses. The default engine uses SQLite WAL with FULL synchronization, a single writer, and separate tables for immutable payloads and lease state. Concurrent requests can share a commit; an idle writer starts immediately. Waiting workers register before checking the queue and receive a notification after commit.
+Sends, leases, deletes and moves to a dead-letter queue are committed before their success responses. The default engine uses SQLite WAL with FULL synchronization, a single writer, and separate tables for immutable payloads and lease state. Concurrent requests can share a commit; an idle writer starts immediately. When a worker is already waiting, an individual send and its first delivery can share one commit. Both clients receive their response after the commit succeeds.
 
 Delivery is at least once. A worker that completes an external action and dies before deleting its message can see it again. Use an idempotency key for external side effects. Local storage protects against process restarts with the disk intact. Losing the only disk loses the queue. Back up a stopped data directory, including its WAL. Start a restored copy with the same storage engine. The server takes an exclusive lock to prevent two writers.
 
@@ -57,7 +57,7 @@ OUT="$PWD/bench/runs/local" bash bench/local.sh
 python3 bench/report.py bench/runs/local bench/runs/local
 ```
 
-The four-way comparison uses 1 KiB messages at fixed offered rates. A separate Go process timestamps scheduled send, actual issue, publisher confirmation, delivery, and delete/ack on one monotonic clock. Both AMQP brokers use durable classic queues, persistent messages, publisher confirms, prefetch one and manual consumer acknowledgements. The SQS client signs individual requests and long-polls. Each broker gets two CPUs and 1 GiB. The client gets four CPUs. Each run includes a warmup. CSV timestamps and per-run logs accompany summary percentiles. The AMQP acknowledgement is returned to the client's socket; SQS DeleteMessage includes a server response. Compare send and delivery independently.
+The comparison uses 1 KiB messages at fixed offered rates. A separate Go process timestamps scheduled send, actual issue, publisher confirmation, delivery, and delete/ack on one monotonic clock. The AMQP fixtures use durable queues, persistent messages, publisher confirms, prefetch one and manual consumer acknowledgements. RabbitMQ runs once with a classic queue and once with a single-member quorum queue. The SQS client signs individual requests and long-polls. Each broker gets two CPUs and 1 GiB. The client gets four CPUs. Each run includes a warmup. CSV timestamps and per-run logs accompany summary percentiles. The AMQP acknowledgement is returned to the client's socket; SQS DeleteMessage includes a server response. Compare send and delivery independently.
 
 The benchmark build adds `--segments`, which stores immutable payloads in checksummed 4 MiB files with a transactional SQLite index for leases and offsets. Compaction moves live records, syncs their new location, commits their references and only then unlinks the old file. Fully written records from aborted transactions remain unreachable. This candidate is available for experiments; default distribution builds expose one engine.
 
