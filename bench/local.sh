@@ -42,9 +42,13 @@ for mode in ${MODES:-sqlite segments rabbitmq lavinmq}; do
   ready=false; for attempt in {1..12};do if bench -rate 2 -seconds 1 -warmup 0 -concurrency 1 -output /tmp/smoke.csv >>"$out/$mode-ready.log" 2>&1;then ready=true;break;fi;sleep 1;done
   if ! $ready;then docker logs --tail 15 "$broker";tail -4 "$out/$mode-ready.log";exit 1;fi
   if [[ ${UPSTREAM_ONLY:-0} = 1 ]];then
-    [[ $mode = lavinmq ]] || { echo "UPSTREAM_ONLY requires MODES=lavinmq"; exit 1; }
+
     for size in 16 1024; do
-      docker run --rm --network "$network" --cpus 4 --entrypoint lavinmqperf cloudamqp/lavinmq:2.11.2 amqp throughput --uri="$endpoint" -x 1 -y 1 -s "$size" -z 120 >"$out/upstream-$size.txt"
+      case "$mode" in
+        lavinmq) docker run --rm --network "$network" --cpus 4 --entrypoint lavinmqperf cloudamqp/lavinmq:2.11.2 amqp throughput --uri="$endpoint" -x 1 -y 1 -s "$size" -z 120 >"$out/lavinmq-upstream-$size.txt";;
+        journal) bench -unlimited -concurrency 1 -size "$size" -seconds 120 >"$out/journal-upstream-$size.txt";;
+        *) echo "UPSTREAM_ONLY supports journal and lavinmq"; exit 1;;
+      esac
     done
     cleanup
     continue

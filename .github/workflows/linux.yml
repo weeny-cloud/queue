@@ -91,17 +91,17 @@ jobs:
           path: bench/runs/linux
 
   upstream-throughput:
-    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[journal-final]')
+    if: github.event_name == 'push' && (contains(github.event.head_commit.message, '[journal-final]') || contains(github.event.head_commit.message, '[upstream-pair]'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: bench/go.mod
           cache-dependency-path: bench/go.sum
-      - run: mkdir -p target && cd bench && CGO_ENABLED=0 go build -o ../target/queue-bench-linux .
-      - run: MODES=lavinmq UPSTREAM_ONLY=1 OUT="$GITHUB_WORKSPACE/bench/runs/upstream" bash bench/local.sh
+      - run: bash bench/build.sh
+      - run: MODES="journal lavinmq" UPSTREAM_ONLY=1 OUT="$GITHUB_WORKSPACE/bench/runs/upstream" bash bench/local.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:

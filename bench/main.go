@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/csv"
+	"errors"
 	"flag"
 	"fmt"
 	aws "github.com/aws/aws-sdk-go-v2/aws"
@@ -35,6 +36,7 @@ func main() {
 	size := flag.Int("size", 1024, "payload bytes")
 	output := flag.String("output", "samples.csv", "raw sample path")
 	queueType := flag.String("queue-type", "classic", "AMQP queue type")
+	unlimited := flag.Bool("unlimited", false, "run one publisher and one consumer for the configured duration, recording completed calls/sec")
 	probe := flag.String("probe-file", "", "measure 4 KiB write and fsync on this fixture path")
 	flag.Parse()
 	if *probe != "" {
@@ -175,6 +177,13 @@ func main() {
 		log.Fatal("unknown broker")
 	}
 	defer cleanup()
+	if *unlimited {
+		if *workers != 1 {
+			log.Fatal("unlimited workload requires one publisher and one consumer")
+		}
+		throughput(ctx, senders[0], receivers[0], time.Duration(*seconds)*time.Second, *size)
+		return
+	}
 	count := *rate * (*warmup + *seconds)
 	samples := make([]row, count)
 	start := time.Now().Add(100 * time.Millisecond)
@@ -267,4 +276,40 @@ func main() {
 	if done.Load() != int64(count) || errs.Load() > 0 {
 		os.Exit(1)
 	}
+}
+
+// This closed-loop diagnostic mirrors the upstream publisher/consumer count
+// and duration. Each SQS call still waits for its normal durable response.
+func throughput(parent context.Context, publish sender, consume receiver, duration time.Duration, size int) {
+	ctx, cancel := context.WithTimeout(parent, duration)
+	defer cancel()
+	var received, deleted atomic.Int64
+	consumerDone := make(chan error, 1)
+	go func() {
+		consumerDone <- consume(ctx, func(_ string) func() {
+			if ctx.Err() == nil {
+				received.Add(1)
+			}
+			return func() {
+				if ctx.Err() == nil {
+					deleted.Add(1)
+				}
+			}
+		})
+	}()
+	body := strings.Repeat("x", size)
+	sent := 0
+	for ctx.Err() == nil {
+		if err := publish(ctx, body); err != nil && ctx.Err() == nil {
+			log.Fatal(err)
+		}
+		if ctx.Err() == nil {
+			sent++
+		}
+	}
+	if err := <-consumerDone; err != nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
+		log.Fatal(err)
+	}
+	fmt.Printf("duration_s=%.0f bytes=%d confirmed_sends=%d received=%d confirmed_deletes=%d\n", duration.Seconds(), size, sent, received.Load(), deleted.Load())
+	fmt.Printf("Average publish rate: %.2f msgs/s\nAverage consume rate: %.2f msgs/s\n", float64(sent)/duration.Seconds(), float64(received.Load())/duration.Seconds())
 }
