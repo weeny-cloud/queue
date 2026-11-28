@@ -57,6 +57,8 @@ for mode in ${MODES:-sqlite segments rabbitmq lavinmq}; do
     bench -rate "$rate" -seconds "${SECONDS_PER_RUN:-10}" -warmup 2 -output "/out/$tag.csv" | tee "$out/$tag.log"
     gzip "$out/$tag.csv"
     docker exec "$broker" cat /sys/fs/cgroup/memory.current >"$out/$tag.memory" || true
+    docker exec "$broker" cat /sys/fs/cgroup/memory.stat >"$out/$tag.memory-stat"
+    docker exec "$broker" cat /proc/1/smaps_rollup >"$out/$tag.smaps"
    done
   done
   docker exec "$broker" sh -c 'cat /sys/fs/cgroup/cpu.stat; cat /sys/fs/cgroup/memory.peak;cat /sys/fs/cgroup/io.stat' > "$out/$mode-cgroup.txt" || true
