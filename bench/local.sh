@@ -20,13 +20,15 @@ for mode in ${MODES:-sqlite segments rabbitmq lavinmq}; do
   flags=(--name "$broker" --network "$network" --network-alias broker --cpus 2 --memory 1g --memory-swap 1g)
   docker volume create "$volume" >/dev/null
   docker run --rm -v "$volume:/probe" -v "$root/target/queue-bench-linux:/usr/local/bin/bench:ro" "$runner" bench -probe-file /probe/wq-sync-probe >"$out/$mode-fsync.csv"
+  queue_type=classic
   case "$mode" in
     sqlite|segments)
       extra=(); if [[ $mode = segments ]]; then extra+=(--segments); fi
       kind=sqs; endpoint=http://broker:9324
       docker run -d "${flags[@]}" -v "$root/target/queue-linux-bench:/usr/local/bin/wq:ro" -v "$volume:/data" -e WEENY_QUEUE_ACCESS_KEY=bench -e WEENY_QUEUE_SECRET_KEY=bench-secret "$runner" wq serve --data-dir /data --listen 0.0.0.0:9324 --public-url "$endpoint" ${extra[@]+"${extra[@]}"} >/dev/null
       ;;
-    rabbitmq)
+    rabbitmq|quorum)
+      if [[ $mode = quorum ]]; then queue_type=quorum; fi
       kind=amqp; endpoint=amqp://bench:bench-secret@broker:5672/
       docker run -d "${flags[@]}" -v "$volume:/var/lib/rabbitmq" -e RABBITMQ_DEFAULT_USER=bench -e RABBITMQ_DEFAULT_PASS=bench-secret rabbitmq:4.4.1 >/dev/null
       ;;
@@ -36,7 +38,7 @@ for mode in ${MODES:-sqlite segments rabbitmq lavinmq}; do
       ;;
   esac
   docker inspect "$broker" --format '{{.Image}} {{.HostConfig.Memory}} {{.HostConfig.NanoCpus}}' > "$out/$mode-environment.txt"
-  bench(){ docker run --rm --network "$network" --cpus 4 -v "$root/target/queue-bench-linux:/usr/local/bin/bench:ro" -v "$out:/out" "$runner" bench -broker "$kind" -endpoint "$endpoint" "$@"; }
+  bench(){ docker run --rm --network "$network" --cpus 4 -v "$root/target/queue-bench-linux:/usr/local/bin/bench:ro" -v "$out:/out" "$runner" bench -broker "$kind" -queue-type "$queue_type" -endpoint "$endpoint" "$@"; }
   ready=false; for attempt in {1..12};do if bench -rate 2 -seconds 1 -warmup 0 -concurrency 1 -output /tmp/smoke.csv >>"$out/$mode-ready.log" 2>&1;then ready=true;break;fi;sleep 1;done
   if ! $ready;then docker logs --tail 15 "$broker";tail -4 "$out/$mode-ready.log";exit 1;fi
   for rep in $(seq "${REPS:-5}");do

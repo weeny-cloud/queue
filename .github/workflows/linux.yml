@@ -49,7 +49,7 @@ jobs:
           name: weeny-queue-linux-${{ matrix.arch }}
           path: target/weeny-queue-linux-${{ matrix.arch }}
   benchmark:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[bench-linux]'))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[bench-linux]') || contains(github.event.head_commit.message, '[bench-quorum]')))
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -60,6 +60,8 @@ jobs:
           cache-dependency-path: bench/go.sum
       - run: bash bench/build.sh
       - run: OUT="$GITHUB_WORKSPACE/bench/runs/linux" bash bench/local.sh
+        env:
+          MODES: ${{ contains(github.event.head_commit.message, '[bench-quorum]') && 'quorum' || 'sqlite segments rabbitmq lavinmq quorum' }}
       - run: python3 bench/report.py bench/runs/linux bench/runs/linux
       - uses: actions/upload-artifact@v4
         if: always()
