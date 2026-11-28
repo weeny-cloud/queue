@@ -66,7 +66,7 @@ jobs:
           name: weeny-queue-journal-linux-${{ matrix.arch }}
           path: target/weeny-queue-journal-linux-${{ matrix.arch }}
   benchmark:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[bench-linux]') || contains(github.event.head_commit.message, '[bench-quorum]') || contains(github.event.head_commit.message, '[compare-lavin]') || contains(github.event.head_commit.message, '[journal-final]') || contains(github.event.head_commit.message, '[queue-profile]') || contains(github.event.head_commit.message, '[paired-rates]')))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[bench-linux]') || contains(github.event.head_commit.message, '[bench-quorum]') || contains(github.event.head_commit.message, '[compare-lavin]') || contains(github.event.head_commit.message, '[journal-final]') || contains(github.event.head_commit.message, '[queue-profile]') || contains(github.event.head_commit.message, '[paired-rates]') || contains(github.event.head_commit.message, '[batch-lavin]')))
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -78,11 +78,12 @@ jobs:
       - run: bash bench/build.sh
       - run: OUT="$GITHUB_WORKSPACE/bench/runs/linux" bash bench/local.sh
         env:
-          RATES: ${{ contains(github.event.head_commit.message, '[queue-profile]') && '1000' || '100 1000' }}
-          REPS: ${{ contains(github.event.head_commit.message, '[queue-profile]') && '3' || '5' }}
+          BATCH_SIZE: ${{ contains(github.event.head_commit.message, '[batch-lavin]') && '10' || '1' }}
+          RATES: ${{ contains(github.event.head_commit.message, '[batch-lavin]') && '5000 10000 20000' || contains(github.event.head_commit.message, '[queue-profile]') && '1000' || '100 1000' }}
+          REPS: ${{ (contains(github.event.head_commit.message, '[batch-lavin]') || contains(github.event.head_commit.message, '[queue-profile]')) && '3' || '5' }}
           HIGH_RATES: ${{ (contains(github.event.head_commit.message, '[paired-rates]') || contains(github.event.head_commit.message, '[journal-final]')) && '5000 10000' || '' }}
-          EXTRAS: ${{ (contains(github.event.head_commit.message, '[paired-rates]') || contains(github.event.head_commit.message, '[journal-final]') || contains(github.event.head_commit.message, '[queue-profile]')) && '0' || '1' }}
-          MODES: ${{ contains(github.event.head_commit.message, '[paired-rates]') && 'lavinmq journal' || (contains(github.event.head_commit.message, '[queue-profile]') || contains(github.event.head_commit.message, '[compare-lavin]') || contains(github.event.head_commit.message, '[journal-final]')) && 'journal lavinmq sqlite' || contains(github.event.head_commit.message, '[bench-quorum]') && 'quorum' || 'sqlite segments rabbitmq lavinmq quorum' }}
+          EXTRAS: ${{ (contains(github.event.head_commit.message, '[batch-lavin]') || contains(github.event.head_commit.message, '[paired-rates]') || contains(github.event.head_commit.message, '[journal-final]') || contains(github.event.head_commit.message, '[queue-profile]')) && '0' || '1' }}
+          MODES: ${{ (contains(github.event.head_commit.message, '[batch-lavin]') || contains(github.event.head_commit.message, '[paired-rates]')) && 'lavinmq journal' || (contains(github.event.head_commit.message, '[queue-profile]') || contains(github.event.head_commit.message, '[compare-lavin]') || contains(github.event.head_commit.message, '[journal-final]')) && 'journal lavinmq sqlite' || contains(github.event.head_commit.message, '[bench-quorum]') && 'quorum' || 'sqlite segments rabbitmq lavinmq quorum' }}
       - run: python3 bench/report.py bench/runs/linux bench/runs/linux
       - uses: actions/upload-artifact@v4
         if: always()
