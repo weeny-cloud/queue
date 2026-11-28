@@ -7,6 +7,16 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+struct StoredMessage {
+    id: String,
+    sent: i64,
+    deliveries: i64,
+    first: Option<i64>,
+    body: Option<Vec<u8>>,
+    segment: Option<i64>,
+    offset: Option<u64>,
+    length: Option<u32>,
+}
 pub struct Context {
     pub base: String,
     pub region: String,
@@ -125,7 +135,15 @@ impl Context {
                 Ok(json!({}))
             }
             "SetQueueAttributes" => {
+                let old_retention = attr(&a, "MessageRetentionPeriod");
                 self.apply_attrs(c, &mut a, &p["Attributes"], name)?;
+                let retention = attr(&a, "MessageRetentionPeriod");
+                if retention != old_retention {
+                    c.execute(
+                        "UPDATE messages SET expires=sent+? WHERE q=?",
+                        params![retention * 1000, q],
+                    )?;
+                }
                 c.execute(
                     "UPDATE queues SET attrs=? WHERE id=?",
                     params![a.to_string(), q],
@@ -166,6 +184,14 @@ impl Context {
                 if entries.is_empty() || entries.len() > 10 {
                     return Err(Error::invalid("Batch size must be 1..10"));
                 }
+                if op == "SendMessageBatch"
+                    && entries.iter().map(message_size).sum::<usize>() > 1_048_576
+                {
+                    return Err(Error::bad(
+                        "BatchRequestTooLong",
+                        "Combined batch payload exceeds 1 MiB",
+                    ));
+                }
                 let mut ids = std::collections::HashSet::new();
                 for e in entries {
                     let id = text(e, "Id")?;
@@ -182,7 +208,16 @@ impl Context {
                 let mut ok = vec![];
                 let mut failed = vec![];
                 for e in entries {
-                    match single(c,s,op.trim_end_matches("Batch"),e,q,&a,now){Ok(mut v)=>{v["Id"]=e["Id"].clone();ok.push(v)},Err(err) if err.status==400=>failed.push(json!({"Id":e["Id"],"Code":err.code,"Message":err.message,"SenderFault":true})),Err(err)=>return Err(err)}
+                    match single(c, s, op.trim_end_matches("Batch"), e, q, &a, now) {
+                        Ok(mut entry) => {
+                            entry["Id"] = e["Id"].clone();
+                            ok.push(entry);
+                        }
+                        Err(err) if err.status == 400 => {
+                            failed.push(json!({"Id":e["Id"],"Code":err.code,"Message":err.message,"SenderFault":true}));
+                        }
+                        Err(err) => return Err(err),
+                    }
                 }
                 Ok(json!({"Successful":ok,"Failed":failed}))
             }
@@ -231,18 +266,23 @@ impl Context {
         let ids=c.prepare_cached("SELECT seq FROM messages WHERE q=?1 AND ready<=?2 AND expires>?2 ORDER BY ready,seq LIMIT ?3")?.query_map(params![q,now,limit],|r|r.get::<_,i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
         let mut moved = false;
         for seq in ids {
-            let (id,sent,n,first,blob,seg,pos,len):(String,i64,i64,Option<i64>,Option<Vec<u8>>,Option<i64>,Option<u64>,Option<u32>)=c.query_row("SELECT id,sent,deliveries,first_received,payload,seg,pos,len FROM messages LEFT JOIN bodies USING(seq) WHERE messages.seq=?",[seq],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?)))?;
-            if let Some(pol) = &policy {
-                if n >= number(pol.get("maxReceiveCount"), 1, 1, 1000, "maxReceiveCount")? {
-                    let target = text(pol, "deadLetterTargetArn")?
-                        .rsplit(':')
-                        .next()
-                        .unwrap_or("");
-                    if let Ok((dest, da)) = queue(c, target) {
-                        c.execute("UPDATE messages SET q=?,ready=?,expires=?,deliveries=0,receipt=NULL,first_received=NULL WHERE seq=?",params![dest,now,sent+1000*attr(&da,"MessageRetentionPeriod"),seq])?;
-                        moved = true;
-                        continue;
-                    }
+            let StoredMessage {id,sent,deliveries:n,first,body:blob,segment:seg,offset:pos,length:len} =
+                c.prepare_cached("SELECT id,sent,deliveries,first_received,payload,seg,pos,len FROM messages LEFT JOIN bodies USING(seq) WHERE messages.seq=?")?
+                .query_row([seq], |r| Ok(StoredMessage{
+                    id:r.get(0)?,sent:r.get(1)?,deliveries:r.get(2)?,first:r.get(3)?,
+                    body:r.get(4)?,segment:r.get(5)?,offset:r.get(6)?,length:r.get(7)?,
+                }))?;
+            if let Some(pol) = &policy
+                && n >= number(pol.get("maxReceiveCount"), 1, 1, 1000, "maxReceiveCount")?
+            {
+                let target = text(pol, "deadLetterTargetArn")?
+                    .rsplit(':')
+                    .next()
+                    .unwrap_or("");
+                if let Ok((dest, da)) = queue(c, target) {
+                    c.execute("UPDATE messages SET q=?,ready=?,expires=?,deliveries=0,receipt=NULL,first_received=NULL WHERE seq=?",params![dest,now,sent+1000*attr(&da,"MessageRetentionPeriod"),seq])?;
+                    moved = true;
+                    continue;
                 }
             }
             let bytes = match blob {
@@ -312,6 +352,27 @@ impl Context {
 fn attr(a: &Value, k: &str) -> i64 {
     a[k].as_str().and_then(|s| s.parse().ok()).unwrap_or(0)
 }
+fn message_size(p: &Value) -> usize {
+    p["MessageBody"].as_str().map_or(0, str::len)
+        + p["MessageAttributes"].as_object().map_or(0, |m| {
+            m.iter()
+                .map(|(k, v)| {
+                    k.len()
+                        + v["DataType"].as_str().unwrap_or("").len()
+                        + v["StringValue"].as_str().map_or_else(
+                            || {
+                                v["BinaryValue"].as_str().map_or(0, |b| {
+                                    (b.len() * 3 / 4).saturating_sub(
+                                        b.bytes().rev().take_while(|b| *b == b'=').count(),
+                                    )
+                                })
+                            },
+                            str::len,
+                        )
+                })
+                .sum()
+        })
+}
 fn single(
     c: &Connection,
     s: &mut Option<Segments>,
@@ -322,6 +383,19 @@ fn single(
     now: i64,
 ) -> Result<Value> {
     if op == "SendMessage" {
+        if [
+            "MessageGroupId",
+            "MessageDeduplicationId",
+            "MessageSystemAttributes",
+        ]
+        .iter()
+        .any(|key| p.get(key).is_some())
+        {
+            return Err(Error::bad(
+                "UnsupportedOperation",
+                "FIFO, fair-queue group IDs and system attributes are unsupported",
+            ));
+        }
         let body = text(p, "MessageBody")?;
         if body.is_empty()
             || body.chars().any(|c| {
@@ -334,24 +408,7 @@ fn single(
         let digest = md5hex(body.as_bytes());
         let attrs = &p["MessageAttributes"];
         let ad = attr_digest(attrs)?;
-        let size = body.len()
-            + attrs.as_object().map_or(0, |m| {
-                m.iter()
-                    .map(|(k, v)| {
-                        k.len()
-                            + v["DataType"].as_str().unwrap_or("").len()
-                            + v["StringValue"].as_str().map_or_else(
-                                || {
-                                    v["BinaryValue"].as_str().map_or(0, |b| {
-                                        b.len() * 3 / 4
-                                            - b.bytes().rev().take_while(|b| *b == b'=').count()
-                                    })
-                                },
-                                str::len,
-                            )
-                    })
-                    .sum()
-            });
+        let size = message_size(p);
         if size > attr(a, "MaximumMessageSize") as usize {
             return Err(Error::invalid("Message exceeds MaximumMessageSize"));
         }

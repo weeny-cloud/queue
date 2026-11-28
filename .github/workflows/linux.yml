@@ -24,6 +24,7 @@ jobs:
         with:
           go-version-file: bench/go.mod
           cache-dependency-path: bench/go.sum
+      - run: cargo fmt --check && cargo test --locked --all-features && cargo clippy --locked --all-targets --all-features -- -D warnings
       - run: bash bench/build.sh
       - run: |
           python3 -m venv .venv

@@ -35,7 +35,31 @@ func main() {
 	size := flag.Int("size", 1024, "payload bytes")
 	output := flag.String("output", "samples.csv", "raw sample path")
 	queueType := flag.String("queue-type", "classic", "AMQP queue type")
+	probe := flag.String("probe-file", "", "measure 4 KiB write and fsync on this fixture path")
 	flag.Parse()
+	if *probe != "" {
+		f, err := os.OpenFile(*probe, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer os.Remove(*probe)
+		data := make([]byte, 4096)
+		fmt.Println("fsync_ns")
+		for range 256 {
+			begin := time.Now()
+			if _, err = f.Write(data); err != nil {
+				log.Fatal(err)
+			}
+			if err = f.Sync(); err != nil {
+				log.Fatal(err)
+			}
+			fmt.Println(time.Since(begin).Nanoseconds())
+		}
+		if err = f.Close(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if *rate < 1 || *seconds < 1 || *workers < 1 || *size < 12 {
 		log.Fatal("invalid benchmark parameters")
 	}

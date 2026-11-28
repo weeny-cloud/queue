@@ -75,10 +75,10 @@ impl Credentials {
             return Err(denied());
         }
         let digest = hex::encode(Sha256::digest(body));
-        if let Some(hash) = h.get("x-amz-content-sha256") {
-            if hash.as_bytes() != digest.as_bytes() {
-                return Err(denied());
-            }
+        if let Some(hash) = h.get("x-amz-content-sha256")
+            && hash.as_bytes() != digest.as_bytes()
+        {
+            return Err(denied());
         }
         let canonical = format!(
             "POST\n{}\n\n{canonical_headers}\n{signed}\n{digest}",

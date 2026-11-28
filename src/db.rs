@@ -97,7 +97,11 @@ impl Db {
                     )?;
                 }
                 s.flush()?;
+                #[cfg(test)]
+                cut_compaction("copied");
                 tx.commit()?;
+                #[cfg(test)]
+                cut_compaction("committed");
             }
             s.remove(id)?;
             break;
@@ -141,4 +145,11 @@ pub fn queue(conn: &Connection, name: &str) -> Result<(i64, Value)> {
         row.0,
         serde_json::from_str(&row.1).map_err(Error::internal)?,
     ))
+}
+
+#[cfg(test)]
+fn cut_compaction(phase: &str) {
+    if std::env::var("WQ_TEST_COMPACTION_CUT").as_deref() == Ok(phase) {
+        std::process::exit(86);
+    }
 }

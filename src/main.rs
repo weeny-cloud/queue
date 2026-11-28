@@ -3,6 +3,8 @@ mod auth;
 mod db;
 mod error;
 mod payload;
+#[cfg(test)]
+mod storage_tests;
 
 use anyhow::{Context as _, Result, bail};
 use axum::{
