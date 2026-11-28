@@ -26,6 +26,7 @@ jobs:
           go-version-file: bench/go.mod
           cache-dependency-path: bench/go.sum
       - run: cargo fmt --check && cargo test --locked --all-features && cargo clippy --locked --all-targets --all-features -- -D warnings
+      - run: cargo test --locked --no-default-features && cargo clippy --locked --no-default-features --all-targets -- -D warnings
       - run: bash bench/build.sh
       - run: |
           python3 -m venv .venv
@@ -46,7 +47,7 @@ jobs:
           node tests/sdk.mjs
           kill "$pid"
           wait "$pid" || true
-          target/weeny-queue-linux-${{ matrix.arch }} serve --journal --listen 127.0.0.1:19324 --data-dir "$RUNNER_TEMP/journal" &
+          target/weeny-queue-journal-linux-${{ matrix.arch }} serve --listen 127.0.0.1:19324 --data-dir "$RUNNER_TEMP/journal" &
           pid=$!
           aws --endpoint-url http://127.0.0.1:19324 --region us-east-1 sqs list-queues
           .venv/bin/python tests/sdk.py
@@ -60,6 +61,10 @@ jobs:
         with:
           name: weeny-queue-linux-${{ matrix.arch }}
           path: target/weeny-queue-linux-${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: weeny-queue-journal-linux-${{ matrix.arch }}
+          path: target/weeny-queue-journal-linux-${{ matrix.arch }}
   benchmark:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[bench-linux]') || contains(github.event.head_commit.message, '[bench-quorum]') || contains(github.event.head_commit.message, '[compare-lavin]') || contains(github.event.head_commit.message, '[journal-final]')))
     runs-on: ubuntu-24.04

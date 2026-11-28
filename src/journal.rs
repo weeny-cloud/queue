@@ -1,8 +1,7 @@
 //! Disk-backed job bodies, in-memory scheduling indexes, and append-only mutations.
 //! Locations in the index address payload bytes in the current journal generation.
 use crate::{
-    api::{self, Context, attr},
-    db::{defaults, number, text},
+    api::{self, Context, attr, defaults, number, text},
     error::{Error, Result},
 };
 use fs2::FileExt;
@@ -684,6 +683,7 @@ mod tests {
         };
         let mut j = Journal::open(&path).unwrap();
         assert!(Journal::open(&path).is_err());
+        #[cfg(feature = "sqlite")]
         assert!(crate::db::Db::open(&path, false).is_err());
         let q = j
             .run(&ctx, "CreateQueue", &json!({"QueueName":"q"}), 1000)

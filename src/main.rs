@@ -1,11 +1,16 @@
 mod api;
 mod auth;
 mod commit;
+#[cfg(feature = "sqlite")]
 mod db;
 mod error;
 mod journal;
 mod payload;
-#[cfg(test)]
+#[cfg(feature = "sqlite")]
+mod segments;
+#[cfg(feature = "sqlite")]
+mod sqlite_api;
+#[cfg(all(test, feature = "sqlite"))]
 mod storage_tests;
 
 use anyhow::{Context as _, Result, bail};
@@ -167,6 +172,7 @@ fn now() -> i64 {
 }
 
 enum Engine {
+    #[cfg(feature = "sqlite")]
     Sqlite(db::Db),
     Journal(Box<journal::Journal>),
 }
@@ -220,6 +226,7 @@ fn writer(mut db: Engine, ctx: api::Context, mut rx: mpsc::Receiver<Job>, wake: 
         let mut sync_file = None;
         let commit = (|| -> error::Result<()> {
             match &mut db {
+                #[cfg(feature = "sqlite")]
                 Engine::Sqlite(db) => {
                     let mut tx = db.conn.transaction()?;
                     execute_batch(&mut batch, &wake, &mut results, |j| {
@@ -279,6 +286,7 @@ fn writer(mut db: Engine, ctx: api::Context, mut rx: mpsc::Receiver<Job>, wake: 
                 sync.fence();
             }
             let maintenance = match &mut db {
+                #[cfg(feature = "sqlite")]
                 Engine::Sqlite(d) => d.maintain(now()),
                 Engine::Journal(d) => d.maintain(now()),
             };
@@ -431,12 +439,16 @@ async fn main() -> Result<()> {
     if journal && segments {
         bail!("Select only one storage engine");
     }
+    let open_journal = || journal::Journal::open(&data_dir).map(|j| Engine::Journal(Box::new(j)));
+    #[cfg(feature = "sqlite")]
     let db = if journal {
-        journal::Journal::open(&data_dir).map(|j| Engine::Journal(Box::new(j)))
+        open_journal()
     } else {
         db::Db::open(&data_dir, segments).map(Engine::Sqlite)
-    }
-    .map_err(|e| anyhow::anyhow!("{}", e.message))?;
+    };
+    #[cfg(not(feature = "sqlite"))]
+    let db = open_journal();
+    let db = db.map_err(|e| anyhow::anyhow!("{}", e.message))?;
     let (tx, rx) = mpsc::channel(512);
     let wake = Waiters::default();
     let changed = wake.clone();

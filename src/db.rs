@@ -1,8 +1,8 @@
 use crate::error::{Error, Result};
-use crate::payload::Segments;
+use crate::segments::Segments;
 use fs2::FileExt;
 use rusqlite::{Connection, OptionalExtension, params};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::path::Path;
 
 pub struct Db {
@@ -111,26 +111,6 @@ impl Db {
         }
         Ok(())
     }
-}
-pub fn defaults() -> Value {
-    json!({"VisibilityTimeout":"30","DelaySeconds":"0","MessageRetentionPeriod":"345600","ReceiveMessageWaitTimeSeconds":"0","MaximumMessageSize":"1048576"})
-}
-pub fn number(v: Option<&Value>, default: i64, min: i64, max: i64, name: &str) -> Result<i64> {
-    let n = match v {
-        None => default,
-        Some(v) => v
-            .as_i64()
-            .or_else(|| v.as_str()?.parse().ok())
-            .ok_or_else(|| Error::invalid(format!("Invalid {name}")))?,
-    };
-    if !(min..=max).contains(&n) {
-        return Err(Error::invalid(format!("{name} outside {min}..{max}")));
-    }
-    Ok(n)
-}
-pub fn text<'a>(p: &'a Value, k: &str) -> Result<&'a str> {
-    p[k].as_str()
-        .ok_or_else(|| Error::bad("MissingParameter", format!("Missing {k}")))
 }
 pub fn queue(conn: &Connection, name: &str) -> Result<(i64, Value)> {
     let row = conn
