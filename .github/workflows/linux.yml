@@ -9,12 +9,20 @@ on:
         description: Benchmark workload
         type: choice
         default: full
-        options: [full, paired, batches, memory, upstream]
+        options: [full, paired, batches, memory, upstream, storage]
 permissions:
   contents: read
 jobs:
   verify:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[bench-linux]') || contains(github.event.head_commit.message, '[bench-quorum]') || contains(github.event.head_commit.message, '[paired-rates]') || contains(github.event.head_commit.message, '[batch-lavin]') || contains(github.event.head_commit.message, '[queue-profile]') || contains(github.event.head_commit.message, '[upstream-pair]')))
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
@@ -64,7 +72,7 @@ jobs:
           name: weeny-queue-journal-linux-${{ matrix.arch }}
           path: target/weeny-queue-journal-linux-${{ matrix.arch }}
   benchmark:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[bench-linux]') || contains(github.event.head_commit.message, '[bench-quorum]') || contains(github.event.head_commit.message, '[compare-lavin]') || contains(github.event.head_commit.message, '[journal-final]') || contains(github.event.head_commit.message, '[queue-profile]') || contains(github.event.head_commit.message, '[paired-rates]') || contains(github.event.head_commit.message, '[batch-lavin]')))
+    if: (github.event_name == 'workflow_dispatch' && inputs.benchmark != 'storage') || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[bench-linux]') || contains(github.event.head_commit.message, '[bench-quorum]') || contains(github.event.head_commit.message, '[paired-rates]') || contains(github.event.head_commit.message, '[batch-lavin]') || contains(github.event.head_commit.message, '[queue-profile]') || contains(github.event.head_commit.message, '[upstream-pair]')))
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -97,7 +105,7 @@ jobs:
           path: bench/runs/linux
 
   qualification:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[qualify-linux]') || contains(github.event.head_commit.message, '[qualify-vm]') || contains(github.event.head_commit.message, '[qualify-journal]')))
+    if: (github.event_name == 'workflow_dispatch' && inputs.benchmark == 'full') || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[qualify-linux]') || contains(github.event.head_commit.message, '[qualify-vm]') || contains(github.event.head_commit.message, '[qualify-journal]')))
     strategy:
       fail-fast: false
       matrix:
@@ -130,7 +138,7 @@ jobs:
           path: bench/runs/qualification
 
   storage-probe:
-    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[sync-probe]')
+    if: inputs.benchmark == 'storage' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[sync-probe]'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
