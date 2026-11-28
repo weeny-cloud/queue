@@ -18,12 +18,42 @@ fn denied() -> Error {
     }
 }
 pub struct Credentials {
-    pub key: String,
-    pub secret: String,
-    pub region: String,
+    key: String,
+    secret: String,
+    region: String,
+    signing: std::sync::RwLock<Option<(String, [u8; 32])>>,
 }
 
 impl Credentials {
+    pub fn new(key: String, secret: String, region: String) -> Self {
+        Self {
+            key,
+            secret,
+            region,
+            signing: Default::default(),
+        }
+    }
+
+    // Region and service are fixed for this credential. The date, including
+    // the previously validated UTC skew, is the only changing scope element.
+    fn signing_key(&self, date: &str) -> [u8; 32] {
+        if let Some((cached, key)) = &*self.signing.read().unwrap()
+            && cached == date
+        {
+            return *key;
+        }
+        let date_key = keyed(format!("AWS4{}", self.secret).as_bytes(), date)
+            .finalize()
+            .into_bytes();
+        let region_key = keyed(&date_key, &self.region).finalize().into_bytes();
+        let service_key = keyed(&region_key, "sqs").finalize().into_bytes();
+        let key = keyed(&service_key, "aws4_request")
+            .finalize()
+            .into_bytes()
+            .into();
+        *self.signing.write().unwrap() = Some((date.to_owned(), key));
+        key
+    }
     pub fn verify(&self, h: &HeaderMap, uri: &Uri, body: &[u8]) -> Result<(), Error> {
         let header = |name: &str| h.get(name).and_then(|v| v.to_str().ok()).ok_or_else(denied);
         let auth = header("authorization")?
@@ -89,10 +119,7 @@ impl Credentials {
             "AWS4-HMAC-SHA256\n{stamp}\n{scope}\n{}",
             hex::encode(Sha256::digest(canonical))
         );
-        let mut key = format!("AWS4{}", self.secret).into_bytes();
-        for part in &cred[1..] {
-            key = keyed(&key, part).finalize().into_bytes().to_vec();
-        }
+        let key = self.signing_key(cred[1]);
         let sig =
             hex::decode(*fields.get("Signature").ok_or_else(denied)?).map_err(|_| denied())?;
         keyed(&key, &to_sign)

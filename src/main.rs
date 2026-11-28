@@ -414,13 +414,9 @@ async fn main() -> Result<()> {
     #[cfg(not(feature = "bench-segments"))]
     let segments = false;
     let auth = match (access_key, secret_key) {
-        (Some(key), Some(secret)) if !key.is_empty() && !secret.is_empty() => {
-            Some(Arc::new(auth::Credentials {
-                key,
-                secret,
-                region: region.clone(),
-            }))
-        }
+        (Some(key), Some(secret)) if !key.is_empty() && !secret.is_empty() => Some(Arc::new(
+            auth::Credentials::new(key, secret, region.clone()),
+        )),
         (None, None) if listen.ip().is_loopback() => None,
         _ => bail!(
             "Set WEENY_QUEUE_ACCESS_KEY and WEENY_QUEUE_SECRET_KEY or bind to loopback for local development"

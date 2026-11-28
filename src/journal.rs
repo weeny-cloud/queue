@@ -20,7 +20,7 @@ use uuid::Uuid;
 const MAGIC: &[u8; 8] = b"WQLOG002";
 const HEADER: usize = 20;
 const MAX_FRAME: usize = 16 * 1024 * 1024;
-const COMPACT_AT: u64 = 64 * 1024 * 1024;
+const COMPACT_AT: u64 = 8 * 1024 * 1024;
 
 #[derive(Clone, Serialize, Deserialize)]
 struct JobState {
@@ -159,18 +159,24 @@ impl Index {
                 self.insert(seq, e);
             }
             Record::Lease(seq, ready, count, first, receipt) => {
-                let mut e = self.remove(seq).expect("message");
-                let s = &mut e.state;
+                let s = &mut self.jobs.get_mut(&seq).expect("message").state;
+                let schedule = &mut self.queues.get_mut(&s.queue).unwrap().ready;
+                schedule.remove(&(s.ready, seq));
+                schedule.insert((ready, seq));
+                if let Some(old) = s.receipt.replace(receipt.clone()) {
+                    self.receipts.remove(&old);
+                }
+                self.receipts.insert(receipt, seq);
                 s.ready = ready;
                 s.count = count;
                 s.first = first;
-                s.receipt = Some(receipt);
-                self.insert(seq, e);
             }
             Record::Visibility(seq, ready) => {
-                let mut e = self.remove(seq).expect("message");
-                e.state.ready = ready;
-                self.insert(seq, e);
+                let s = &mut self.jobs.get_mut(&seq).expect("message").state;
+                let schedule = &mut self.queues.get_mut(&s.queue).unwrap().ready;
+                schedule.remove(&(s.ready, seq));
+                schedule.insert((ready, seq));
+                s.ready = ready;
             }
         }
     }

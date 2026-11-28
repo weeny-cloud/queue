@@ -41,8 +41,18 @@ for mode in ${MODES:-sqlite segments rabbitmq lavinmq}; do
   bench(){ docker run --rm --network "$network" --cpus 4 -v "$root/target/queue-bench-linux:/usr/local/bin/bench:ro" -v "$out:/out" "$runner" bench -broker "$kind" -queue-type "$queue_type" -endpoint "$endpoint" "$@"; }
   ready=false; for attempt in {1..12};do if bench -rate 2 -seconds 1 -warmup 0 -concurrency 1 -output /tmp/smoke.csv >>"$out/$mode-ready.log" 2>&1;then ready=true;break;fi;sleep 1;done
   if ! $ready;then docker logs --tail 15 "$broker";tail -4 "$out/$mode-ready.log";exit 1;fi
+  if [[ ${UPSTREAM_ONLY:-0} = 1 ]];then
+    [[ $mode = lavinmq ]] || { echo "UPSTREAM_ONLY requires MODES=lavinmq"; exit 1; }
+    for size in 16 1024; do
+      docker run --rm --network "$network" --cpus 4 --entrypoint lavinmqperf cloudamqp/lavinmq:2.11.2 amqp throughput --uri="$endpoint" -x 1 -y 1 -s "$size" -z 120 >"$out/upstream-$size.txt"
+    done
+    cleanup
+    continue
+  fi
+  rates=${RATES:-100 1000}
+  if [[ $mode = journal || $mode = lavinmq ]];then rates="$rates ${HIGH_RATES:-}"; fi
   for rep in $(seq "${REPS:-5}");do
-   for rate in ${RATES:-100 1000}; do
+   for rate in $rates; do
     tag="$mode-$rate-$rep"; echo "$tag"
     bench -rate "$rate" -seconds "${SECONDS_PER_RUN:-10}" -warmup 2 -output "/out/$tag.csv" | tee "$out/$tag.log"
     gzip "$out/$tag.csv"
