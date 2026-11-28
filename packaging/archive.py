@@ -36,6 +36,8 @@ with tempfile.TemporaryDirectory() as temp:
     (dist / "weeny-queue").chmod(0o755)
     for path in ("README.md", "LICENSE", "packaging/weeny-queue.service"):
         shutil.copy(root / path, dist)
+    if (root / "bench/results/README.md").exists():
+        shutil.copytree(root / "bench/results", dist / "bench/results")
     notices = dist / "licenses"
     notices.mkdir()
     index = []
