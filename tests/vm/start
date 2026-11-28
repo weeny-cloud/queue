@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+cd /fixture
+if [ ! -f guest.cpio.gz ];then
+ cp /candidate root/bin/queue
+ ldd /candidate | awk '/=> \/|^\s*\// {for(i=1;i<=NF;i++) if($i ~ /^\//) print $i}' | xargs -r -I{} cp -L --parents {} root/
+ # The dynamic loader appears without a dependency arrow.
+ for f in /lib/ld-linux-aarch64.so.1 /lib64/ld-linux-x86-64.so.2; do [ ! -e "$f" ] || cp -L --parents "$f" root/; done
+ (cd root && find . | cpio -o -H newc --quiet | gzip -1) > guest.tmp
+ mv guest.tmp guest.cpio.gz
+fi
+if [ ! -f disk.img ];then truncate -s 768M disk.img;mkfs.ext4 -q -F disk.img;fi
+case "$(uname -m)" in aarch64) set -- qemu-system-aarch64 -machine virt -cpu cortex-a72; console=ttyAMA0;;x86_64) set -- qemu-system-x86_64 -machine q35 -cpu max;console=ttyS0;;esac
+exec "$@" -m 320M -smp 2 -nographic -nodefaults -no-reboot -monitor none -serial file:/fixture/serial.log -pidfile /fixture/qemu.pid -kernel kernel -initrd guest.cpio.gz -append "console=$console panic=-1 rdinit=/init" -drive file=disk.img,if=none,id=queue,format=raw,cache=none -device virtio-blk-pci,drive=queue -netdev user,id=n,hostfwd=tcp:0.0.0.0:9324-:9324 -device virtio-net-pci,netdev=n
+

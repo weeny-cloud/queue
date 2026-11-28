@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+[ -f /fixture/qemu.pid ] || exit 0
+pid=$(cat /fixture/qemu.pid)
+case "$(cat /proc/"$pid"/comm 2>/dev/null)" in qemu-system-*) kill -KILL "$pid";; esac
+while [ -e /proc/"$pid"/exe ];do sleep .05;done
+rm -f /fixture/qemu.pid
+

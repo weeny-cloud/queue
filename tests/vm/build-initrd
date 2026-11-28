@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+k=$(ls /lib/modules | sort -V | tail -1)
+mkdir -p /fixture/root/bin /fixture/root/dev /fixture/root/data /fixture/root/proc /fixture/root/sys /fixture/root/tmp
+cp /bin/busybox /fixture/root/bin/
+ln -s busybox /fixture/root/bin/sh
+cp /fixture/init /fixture/root/init
+for mod in virtio_pci virtio_mmio virtio_blk virtio_net ext4; do
+  modprobe --set-version "$k" --show-depends "$mod" | while read -r action file opts; do
+    if [ "$action" = insmod ]; then cp --parents "$file" /fixture/root; fi
+  done
+done
+depmod -b /fixture/root "$k"
+cp "/boot/vmlinuz-$k" /fixture/kernel
+

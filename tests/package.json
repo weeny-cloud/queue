@@ -1,0 +1,1 @@
+{"name":"weeny-queue-sdk-tests","private":true,"type":"module","dependencies":{"@aws-sdk/client-sqs":"^3.0.0"}}
