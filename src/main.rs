@@ -1,5 +1,6 @@
 mod api;
 mod auth;
+mod commit;
 mod db;
 mod error;
 mod journal;
@@ -204,6 +205,7 @@ fn execute_batch(
 }
 
 fn writer(mut db: Engine, ctx: api::Context, mut rx: mpsc::Receiver<Job>, wake: Waiters) {
+    let sync = matches!(db, Engine::Journal(_)).then(|| commit::Committer::start(wake.clone()));
     let mut last = std::time::Instant::now();
     while let Some(first) = rx.blocking_recv() {
         let mut batch = vec![first];
@@ -215,6 +217,7 @@ fn writer(mut db: Engine, ctx: api::Context, mut rx: mpsc::Receiver<Job>, wake: 
         }
         let mut results = vec![];
 
+        let mut sync_file = None;
         let commit = (|| -> error::Result<()> {
             match &mut db {
                 Engine::Sqlite(db) => {
@@ -238,7 +241,13 @@ fn writer(mut db: Engine, ctx: api::Context, mut rx: mpsc::Receiver<Job>, wake: 
                     let result = execute_batch(&mut batch, &wake, &mut results, |j| {
                         db.run(&ctx, &j.op, &j.p, now())
                     })
-                    .and_then(|()| db.flush());
+                    .and_then(|()| {
+                        sync_file = db.append_pending()?;
+                        Ok(())
+                    });
+                    if result.is_err() {
+                        sync.as_ref().unwrap().fence();
+                    }
                     if result.is_err()
                         && let Err(e) = db.rollback()
                     {
@@ -252,11 +261,11 @@ fn writer(mut db: Engine, ctx: api::Context, mut rx: mpsc::Receiver<Job>, wake: 
         })();
         match commit {
             Ok(()) => {
-                for (j, r) in batch.into_iter().zip(results) {
-                    if let Ok(response) = &r {
-                        wake.committed(&j, response);
-                    }
-                    let _ = j.reply.send(r);
+                let replies = commit::Replies(batch, results);
+                if let Some(sync) = &sync {
+                    sync.complete(sync_file, replies);
+                } else {
+                    replies.send(&wake);
                 }
             }
             Err(err) => {
@@ -266,6 +275,9 @@ fn writer(mut db: Engine, ctx: api::Context, mut rx: mpsc::Receiver<Job>, wake: 
             }
         }
         if last.elapsed() > Duration::from_secs(1) {
+            if let Some(sync) = &sync {
+                sync.fence();
+            }
             let maintenance = match &mut db {
                 Engine::Sqlite(d) => d.maintain(now()),
                 Engine::Journal(d) => d.maintain(now()),

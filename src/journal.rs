@@ -17,8 +17,8 @@ use std::{
 };
 use uuid::Uuid;
 
-const MAGIC: &[u8; 8] = b"WQLOG001";
-const HEADER: usize = 16;
+const MAGIC: &[u8; 8] = b"WQLOG002";
+const HEADER: usize = 20;
 const MAX_FRAME: usize = 16 * 1024 * 1024;
 const COMPACT_AT: u64 = 64 * 1024 * 1024;
 
@@ -187,6 +187,8 @@ fn frame(mut dest: impl Write, offset: u64, record: &Record, body: &[u8]) -> Res
     head[8..12].copy_from_slice(&crc.finalize().to_le_bytes());
     let crc = crc32fast::hash(body);
     head[12..16].copy_from_slice(&crc.to_le_bytes());
+    let header_crc = crc32fast::hash(&head[..16]);
+    head[16..].copy_from_slice(&header_crc.to_le_bytes());
     dest.write_all(&head)?;
     dest.write_all(&meta)?;
     dest.write_all(body)?;
@@ -200,6 +202,7 @@ fn frame(mut dest: impl Write, offset: u64, record: &Record, body: &[u8]) -> Res
 pub struct Journal {
     dir: PathBuf,
     file: File,
+    sync_file: std::sync::Arc<File>,
     _lock: File,
     index: Index,
     end: u64,
@@ -239,6 +242,7 @@ impl Journal {
         };
         let mut store = Self {
             dir: dir.into(),
+            sync_file: std::sync::Arc::new(file.try_clone()?),
             file,
             _lock: lock,
             index: Index::default(),
@@ -263,6 +267,9 @@ impl Journal {
             let mut head = [0; HEADER];
             rd.read_exact(&mut head)?;
             let word = |i: usize| u32::from_le_bytes(head[i..i + 4].try_into().unwrap());
+            if crc32fast::hash(&head[..16]) != word(16) {
+                return Err(Error::internal("Journal header checksum mismatch"));
+            }
             let (ml, bl) = (word(0) as usize, word(4) as usize);
             if ml + bl > MAX_FRAME {
                 return Err(Error::invalid("Invalid journal frame size"));
@@ -314,16 +321,22 @@ impl Journal {
             self.file.read_exact_at(&mut b, p.offset)?;
         }
         if crc32fast::hash(&b) != p.crc {
-            return Err(Error::invalid("Job body checksum mismatch"));
+            return Err(Error::internal("Job body checksum mismatch"));
         }
         Ok(b)
     }
-    pub fn flush(&mut self) -> Result<()> {
-        if !self.pending.is_empty() {
-            self.file.write_all(&self.pending)?;
-            self.file.sync_data()?;
-            self.end += self.pending.len() as u64;
-            self.pending.clear();
+    pub fn append_pending(&mut self) -> Result<Option<std::sync::Arc<File>>> {
+        if self.pending.is_empty() {
+            return Ok(None);
+        }
+        self.file.write_all(&self.pending)?;
+        self.end += self.pending.len() as u64;
+        self.pending.clear();
+        Ok(Some(self.sync_file.clone()))
+    }
+    fn flush(&mut self) -> Result<()> {
+        if let Some(f) = self.append_pending()? {
+            f.sync_data()?;
         }
         Ok(())
     }
@@ -384,8 +397,10 @@ impl Journal {
         }
         next.sync_all()?;
         let end = next.stream_position()?;
+        let sync_file = std::sync::Arc::new(next.try_clone()?);
         fs::rename(tmp, self.dir.join("queue.journal"))?;
         self.file = next;
+        self.sync_file = sync_file;
         self.end = end;
         for (id, p) in locations {
             self.index.jobs.get_mut(&id).unwrap().body = p;
@@ -648,5 +663,63 @@ impl Journal {
             out["_recheck"] = json!(true);
         }
         Ok(out)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replay_after_compaction_and_incomplete_append() {
+        let path = std::env::temp_dir().join(format!("queue-journal-{}", Uuid::new_v4()));
+        let ctx = Context {
+            base: "http://localhost".into(),
+            region: "us-east-1".into(),
+        };
+        let mut j = Journal::open(&path).unwrap();
+        assert!(Journal::open(&path).is_err());
+        assert!(crate::db::Db::open(&path, false).is_err());
+        let q = j
+            .run(&ctx, "CreateQueue", &json!({"QueueName":"q"}), 1000)
+            .unwrap()["QueueUrl"]
+            .clone();
+        let send = json!({"QueueUrl":q,"MessageBody":"pinned"});
+        j.run(&ctx, "SendMessage", &send, 1000).unwrap();
+        let receive = json!({"QueueUrl":q});
+        let first = j.run(&ctx, "ReceiveMessage", &receive, 1010).unwrap()["Messages"][0].clone();
+        j.flush().unwrap();
+        j.compact().unwrap();
+        j.run(&ctx, "SendMessage", &send, 1020).unwrap();
+        j.file.write_all(&j.pending[..j.pending.len() - 1]).unwrap();
+        drop(j);
+        let mut j = Journal::open(&path).unwrap();
+        assert_eq!(
+            j.run(&ctx, "ReceiveMessage", &receive, 1030).unwrap()["Messages"],
+            json!([])
+        );
+        let retry = j.run(&ctx, "ReceiveMessage", &receive, 40000).unwrap()["Messages"][0].clone();
+        assert_eq!(first["MessageId"], retry["MessageId"]);
+        assert_ne!(first["ReceiptHandle"], retry["ReceiptHandle"]);
+        for handle in [
+            first["ReceiptHandle"].clone(),
+            retry["ReceiptHandle"].clone(),
+        ] {
+            j.run(
+                &ctx,
+                "DeleteMessage",
+                &json!({"QueueUrl":q,"ReceiptHandle":handle}),
+                40001,
+            )
+            .unwrap();
+        }
+        j.flush().unwrap();
+        drop(j);
+        let mut j = Journal::open(&path).unwrap();
+        assert_eq!(
+            j.run(&ctx, "ReceiveMessage", &receive, 100000).unwrap()["Messages"],
+            json!([])
+        );
+        drop(j);
+        fs::remove_dir_all(path).unwrap();
     }
 }

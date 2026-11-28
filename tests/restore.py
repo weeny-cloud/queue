@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory() as tmp, socket.socket() as reservation:
 
     def start(directory):
         proc = subprocess.Popen(
-            [sys.argv[1], "serve", "--data-dir", str(directory), "--listen", f"127.0.0.1:{port}"],
+            [sys.argv[1], "serve", *sys.argv[2:], "--data-dir", str(directory), "--listen", f"127.0.0.1:{port}"],
             env={**os.environ, "WEENY_QUEUE_ACCESS_KEY": "bench", "WEENY_QUEUE_SECRET_KEY": "bench-secret"})
         for _ in range(100):
             try:
