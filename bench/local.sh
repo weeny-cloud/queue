@@ -38,7 +38,7 @@ for mode in ${MODES:-sqlite segments rabbitmq lavinmq}; do
       ;;
   esac
   docker inspect "$broker" --format '{{.Image}} {{.HostConfig.Memory}} {{.HostConfig.NanoCpus}}' > "$out/$mode-environment.txt"
-  bench(){ docker run --rm --network "$network" --cpus 4 -v "$root/target/queue-bench-linux:/usr/local/bin/bench:ro" -v "$out:/out" "$runner" bench -broker "$kind" -queue-type "$queue_type" -endpoint "$endpoint" "$@"; }
+  bench(){ docker run --rm --network "$network" --cpus 4 -v "$root/target/queue-bench-linux:/usr/local/bin/bench:ro" -v "$out:/out" "$runner" sh -ec 'bench "$@"; cat /sys/fs/cgroup/cpu.stat' -- -broker "$kind" -queue-type "$queue_type" -endpoint "$endpoint" "$@"; }
   ready=false; for attempt in {1..12};do if bench -rate 2 -seconds 1 -warmup 0 -concurrency 1 -output /tmp/smoke.csv >>"$out/$mode-ready.log" 2>&1;then ready=true;break;fi;sleep 1;done
   if ! $ready;then docker logs --tail 15 "$broker";tail -4 "$out/$mode-ready.log";exit 1;fi
   if [[ ${UPSTREAM_ONLY:-0} = 1 ]];then

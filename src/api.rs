@@ -210,6 +210,13 @@ pub(crate) fn delivery(
             msg["MessageAttributes"] = v;
         }
     }
+    if p.get("MessageSystemAttributeNames")
+        .or_else(|| p.get("AttributeNames"))
+        .and_then(Value::as_array)
+        .is_none_or(Vec::is_empty)
+    {
+        return Ok(msg);
+    }
     let mut sys = json!({"SentTimestamp":sent.to_string(),"ApproximateReceiveCount":count.to_string(),"ApproximateFirstReceiveTimestamp":first.to_string()});
     let names = p
         .get("MessageSystemAttributeNames")

@@ -69,7 +69,7 @@ enum Command {
 }
 struct Job {
     op: String,
-    p: Value,
+    p: Arc<Value>,
     reply: oneshot::Sender<error::Result<Value>>,
 }
 /// Only wake consumers of the queue whose durable state just changed.
@@ -136,6 +136,12 @@ impl Waiters {
             .claim()
     }
     fn committed(&self, j: &Job, response: &Value) {
+        if matches!(
+            j.op.as_str(),
+            "DeleteMessage" | "DeleteMessageBatch" | "_maintenance"
+        ) {
+            return;
+        }
         let map = self.0.lock().expect("waiter registry");
         if response.get("_notify").is_some() {
             for w in map.values().filter_map(Weak::upgrade) {
@@ -166,6 +172,20 @@ struct Server {
     tx: mpsc::Sender<Job>,
     wake: Waiters,
     auth: Option<Arc<auth::Credentials>>,
+}
+impl Server {
+    async fn call(&self, op: &str, p: Arc<Value>) -> error::Result<Value> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(Job {
+                op: op.into(),
+                p,
+                reply,
+            })
+            .await
+            .map_err(Error::internal)?;
+        rx.await.map_err(Error::internal)?
+    }
 }
 fn now() -> i64 {
     chrono::Utc::now().timestamp_millis()
@@ -318,27 +338,17 @@ async fn handle(State(state): State<Server>, uri: Uri, h: HeaderMap, body: Bytes
         if !p.is_object() {
             return Err(Error::invalid("Expected a JSON object"));
         }
-        let wake = if op == "ReceiveMessage" {
-            state.wake.register(&p)
-        } else {
-            Arc::new(QueueWaiters::default())
-        };
+        let p = Arc::new(p);
+        if op != "ReceiveMessage" {
+            return state.call(op, p).await;
+        }
+        let wake = state.wake.register(&p);
         let mut deadline = None;
         loop {
             let notification = wake.changed.notified();
             tokio::pin!(notification);
             notification.as_mut().enable();
-            let (tx, rx) = oneshot::channel();
-            state
-                .tx
-                .send(Job {
-                    op: op.into(),
-                    p: p.clone(),
-                    reply: tx,
-                })
-                .await
-                .map_err(Error::internal)?;
-            let mut value = rx.await.map_err(Error::internal)??;
+            let mut value = state.call(op, p.clone()).await?;
             let out = value.as_object_mut().expect("operations return an object");
             out.remove("_notify");
             out.remove("_recheck");
@@ -463,7 +473,7 @@ async fn main() -> Result<()> {
             if mt
                 .send(Job {
                     op: "_maintenance".into(),
-                    p: Value::Null,
+                    p: Arc::new(Value::Null),
                     reply,
                 })
                 .await

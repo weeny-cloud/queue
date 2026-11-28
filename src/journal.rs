@@ -55,7 +55,7 @@ struct Entry {
 }
 struct Queue {
     name: String,
-    attrs: Value,
+    attrs: std::sync::Arc<Value>,
     ready: BTreeSet<(i64, u64)>,
 }
 #[derive(Default)]
@@ -109,7 +109,7 @@ impl Index {
                 if let Some(q) = self.queues.get_mut(&id) {
                     let retention = attr(&attrs, "MessageRetentionPeriod");
                     let changed = retention != attr(&q.attrs, "MessageRetentionPeriod");
-                    q.attrs = attrs;
+                    q.attrs = attrs.into();
                     if changed {
                         for &(_, seq) in &q.ready {
                             let s = &mut self.jobs.get_mut(&seq).unwrap().state;
@@ -124,7 +124,7 @@ impl Index {
                         id,
                         Queue {
                             name,
-                            attrs,
+                            attrs: attrs.into(),
                             ready: BTreeSet::new(),
                         },
                     );
@@ -394,7 +394,7 @@ impl Journal {
                 off = frame(
                     &mut out,
                     off,
-                    &Record::Queue(*id, q.name.clone(), q.attrs.clone()),
+                    &Record::Queue(*id, q.name.clone(), (*q.attrs).clone()),
                     &[],
                 )?
                 .offset;
@@ -462,7 +462,7 @@ impl Journal {
                 self.index.names.get(n).map(|_| ()).ok_or_else(missing)
             })?;
             if let Some(q) = self.index.names.get(name) {
-                if self.index.queues[q].attrs != attrs {
+                if *self.index.queues[q].attrs != attrs {
                     return Err(Error::bad(
                         "QueueAlreadyExists",
                         "Queue exists with different attributes",
@@ -490,7 +490,7 @@ impl Journal {
                 Ok(json!({}))
             }
             "SetQueueAttributes" => {
-                let mut attrs = a;
+                let mut attrs = (*a).clone();
                 ctx.apply_attrs(&mut attrs, &p["Attributes"], name, |n| {
                     self.index.names.get(n).map(|_| ()).ok_or_else(missing)
                 })?;
@@ -499,7 +499,7 @@ impl Journal {
             }
             "GetQueueAttributes" => {
                 let names = p["AttributeNames"].as_array();
-                let mut attrs = a;
+                let mut attrs = (*a).clone();
                 attrs["QueueArn"] = json!(ctx.arn(name));
                 let mut ready = 0;
                 let mut leased = 0;
