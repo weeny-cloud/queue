@@ -4,19 +4,17 @@ on:
     branches: [main, feat/durable-queue, perf/journal]
   pull_request:
   workflow_dispatch:
+    inputs:
+      benchmark:
+        description: Benchmark workload
+        type: choice
+        default: full
+        options: [full, paired, batches, memory, upstream]
 permissions:
   contents: read
 jobs:
   verify:
-    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            arch: amd64
-          - runner: ubuntu-24.04-arm
-            arch: arm64
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[bench-linux]') || contains(github.event.head_commit.message, '[bench-quorum]') || contains(github.event.head_commit.message, '[paired-rates]') || contains(github.event.head_commit.message, '[batch-lavin]') || contains(github.event.head_commit.message, '[queue-profile]') || contains(github.event.head_commit.message, '[upstream-pair]')))
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
@@ -76,38 +74,27 @@ jobs:
           go-version-file: bench/go.mod
           cache-dependency-path: bench/go.sum
       - run: bash bench/build.sh
-      - run: OUT="$GITHUB_WORKSPACE/bench/runs/linux" bash bench/local.sh
+      - name: Run selected workload
         env:
-          BATCH_SIZE: ${{ contains(github.event.head_commit.message, '[batch-lavin]') && '10' || '1' }}
-          RATES: ${{ contains(github.event.head_commit.message, '[batch-lavin]') && '5000 10000 20000' || contains(github.event.head_commit.message, '[queue-profile]') && '1000' || '100 1000' }}
-          REPS: ${{ (contains(github.event.head_commit.message, '[batch-lavin]') || contains(github.event.head_commit.message, '[queue-profile]')) && '3' || '5' }}
-          HIGH_RATES: ${{ (contains(github.event.head_commit.message, '[paired-rates]') || contains(github.event.head_commit.message, '[journal-final]')) && '5000 10000' || '' }}
-          EXTRAS: ${{ (contains(github.event.head_commit.message, '[batch-lavin]') || contains(github.event.head_commit.message, '[paired-rates]') || contains(github.event.head_commit.message, '[journal-final]') || contains(github.event.head_commit.message, '[queue-profile]')) && '0' || '1' }}
-          MODES: ${{ (contains(github.event.head_commit.message, '[batch-lavin]') || contains(github.event.head_commit.message, '[paired-rates]')) && 'lavinmq journal' || (contains(github.event.head_commit.message, '[queue-profile]') || contains(github.event.head_commit.message, '[compare-lavin]') || contains(github.event.head_commit.message, '[journal-final]')) && 'journal lavinmq sqlite' || contains(github.event.head_commit.message, '[bench-quorum]') && 'quorum' || 'sqlite segments rabbitmq lavinmq quorum' }}
-      - run: python3 bench/report.py bench/runs/linux bench/runs/linux
+          SELECTED: ${{ inputs.benchmark }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+          OUT: ${{ github.workspace }}/bench/runs/linux
+        run: |
+          case "${SELECTED:-$COMMIT_MESSAGE}" in
+            paired|*'[paired-rates]'*) export MODES='lavinmq journal' HIGH_RATES='5000 10000' EXTRAS=0 ;;
+            batches|*'[batch-lavin]'*) export MODES='lavinmq journal' RATES='5000 10000 20000' REPS=3 BATCH_SIZE=10 EXTRAS=0 ;;
+            memory|*'[queue-profile]'*) export MODES='journal lavinmq sqlite' RATES=1000 REPS=3 EXTRAS=0 ;;
+            upstream|*'[upstream-pair]'*) export MODES='journal lavinmq' UPSTREAM_ONLY=1 ;;
+            *'[bench-quorum]'*) export MODES=quorum ;;
+            *) export MODES='sqlite segments rabbitmq lavinmq quorum journal' ;;
+          esac
+          bash bench/local.sh
+          if [[ ${UPSTREAM_ONLY:-0} = 0 ]]; then python3 bench/report.py "$OUT" "$OUT"; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: native-linux-measurements
           path: bench/runs/linux
-
-  upstream-throughput:
-    if: github.event_name == 'push' && (contains(github.event.head_commit.message, '[journal-final]') || contains(github.event.head_commit.message, '[upstream-pair]'))
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: bench/go.mod
-          cache-dependency-path: bench/go.sum
-      - run: bash bench/build.sh
-      - run: MODES="journal lavinmq" UPSTREAM_ONLY=1 OUT="$GITHUB_WORKSPACE/bench/runs/upstream" bash bench/local.sh
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: upstream-throughput
-          path: bench/runs/upstream
 
   qualification:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[qualify-linux]') || contains(github.event.head_commit.message, '[qualify-vm]') || contains(github.event.head_commit.message, '[qualify-journal]')))
@@ -141,3 +128,18 @@ jobs:
         with:
           name: qualification-${{ matrix.suite }}
           path: bench/runs/qualification
+
+  storage-probe:
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[sync-probe]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 bench/sync_probe.py "$RUNNER_TEMP/sync-probe"
+          findmnt -T "$RUNNER_TEMP" > "$RUNNER_TEMP/sync-probe/filesystem.txt"
+          lscpu > "$RUNNER_TEMP/sync-probe/cpu.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: storage-probe
+          path: ${{ runner.temp }}/sync-probe
