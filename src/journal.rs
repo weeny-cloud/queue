@@ -255,6 +255,13 @@ impl Journal {
             pending: Vec::new(),
         };
         store.recover()?;
+        // A power loss before rename leaves the old journal authoritative.
+        // Reclaim the uninstalled copy after validating the active generation.
+        match fs::remove_file(dir.join("queue.compacting")) {
+            Ok(()) => File::open(dir)?.sync_all()?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
         Ok(store)
     }
     fn recover(&mut self) -> Result<()> {
@@ -401,9 +408,13 @@ impl Journal {
             out.flush()?;
         }
         next.sync_all()?;
+        #[cfg(test)]
+        interrupt_compaction("synced");
         let end = next.stream_position()?;
         let sync_file = std::sync::Arc::new(next.try_clone()?);
         fs::rename(tmp, self.dir.join("queue.journal"))?;
+        #[cfg(test)]
+        interrupt_compaction("renamed");
         self.file = next;
         self.sync_file = sync_file;
         self.end = end;
@@ -671,8 +682,76 @@ impl Journal {
     }
 }
 #[cfg(test)]
+fn interrupt_compaction(point: &str) {
+    if std::env::var("WQ_JOURNAL_CUT").as_deref() == Ok(point) {
+        std::process::exit(86);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_interruption_preserves_active_leases() {
+        if let Some(path) = std::env::var_os("WQ_JOURNAL_FIXTURE") {
+            Journal::open(Path::new(&path)).unwrap().compact().unwrap();
+            panic!("expected interruption");
+        }
+        let ctx = Context {
+            base: "http://localhost".into(),
+            region: "us-east-1".into(),
+        };
+        for cut in ["synced", "renamed"] {
+            let path = std::env::temp_dir().join(format!("journal-cut-{}", Uuid::new_v4()));
+            let mut j = Journal::open(&path).unwrap();
+            let url = j
+                .run(&ctx, "CreateQueue", &json!({"QueueName":"q"}), 100)
+                .unwrap()["QueueUrl"]
+                .clone();
+            for body in ["completed", "in-flight"] {
+                j.run(
+                    &ctx,
+                    "SendMessage",
+                    &json!({"QueueUrl":url,"MessageBody":body}),
+                    100,
+                )
+                .unwrap();
+            }
+            let args = json!({"QueueUrl":url,"MaxNumberOfMessages":2});
+            let jobs = j.run(&ctx, "ReceiveMessage", &args, 110).unwrap()["Messages"].clone();
+            j.run(
+                &ctx,
+                "DeleteMessage",
+                &json!({"QueueUrl":url,"ReceiptHandle":jobs[0]["ReceiptHandle"]}),
+                120,
+            )
+            .unwrap();
+            j.flush().unwrap();
+            drop(j);
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "journal::tests::compact_interruption_preserves_active_leases",
+                ])
+                .env("WQ_JOURNAL_FIXTURE", &path)
+                .env("WQ_JOURNAL_CUT", cut)
+                .status()
+                .unwrap();
+            assert_eq!(status.code(), Some(86));
+            let mut j = Journal::open(&path).unwrap();
+            assert!(!path.join("queue.compacting").exists());
+            assert_eq!(
+                j.run(&ctx, "ReceiveMessage", &args, 150).unwrap()["Messages"],
+                json!([])
+            );
+            let retry = j.run(&ctx, "ReceiveMessage", &args, 40000).unwrap()["Messages"].clone();
+            assert_eq!(retry.as_array().unwrap().len(), 1);
+            assert_eq!(retry[0]["Body"], "in-flight");
+            drop(j);
+            fs::remove_dir_all(path).unwrap();
+        }
+    }
 
     #[test]
     fn replay_after_compaction_and_incomplete_append() {
