@@ -1,0 +1,4 @@
+broker,device,bytes_written
+sqlite,259:0,3723792384
+journal,259:0,618786816
+lavinmq,259:0,325656576
