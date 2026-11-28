@@ -2,6 +2,7 @@
 set -eu
 cd /fixture
 if [ ! -f guest.cpio.gz ];then
+ printf "%s\n" "${VM_ENGINE:-sqlite}" > root/engine
  cp /candidate root/bin/queue
  ldd /candidate | awk '/=> \/|^\s*\// {for(i=1;i<=NF;i++) if($i ~ /^\//) print $i}' | xargs -r -I{} cp -L --parents {} root/
  # The dynamic loader appears without a dependency arrow.

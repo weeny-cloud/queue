@@ -22,8 +22,8 @@ for mode in ${MODES:-sqlite segments rabbitmq lavinmq}; do
   docker run --rm -v "$volume:/probe" -v "$root/target/queue-bench-linux:/usr/local/bin/bench:ro" "$runner" bench -probe-file /probe/wq-sync-probe >"$out/$mode-fsync.csv"
   queue_type=classic
   case "$mode" in
-    sqlite|segments)
-      extra=(); if [[ $mode = segments ]]; then extra+=(--segments); fi
+    sqlite|segments|journal)
+      extra=(); if [[ $mode = segments ]]; then extra+=(--segments); elif [[ $mode = journal ]]; then extra+=(--journal); fi
       kind=sqs; endpoint=http://broker:9324
       docker run -d "${flags[@]}" -v "$root/target/queue-linux-bench:/usr/local/bin/wq:ro" -v "$volume:/data" -e WEENY_QUEUE_ACCESS_KEY=bench -e WEENY_QUEUE_SECRET_KEY=bench-secret "$runner" wq serve --data-dir /data --listen 0.0.0.0:9324 --public-url "$endpoint" ${extra[@]+"${extra[@]}"} >/dev/null
       ;;

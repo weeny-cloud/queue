@@ -20,6 +20,7 @@ from botocore.config import Config
 def main():
     args = argparse.ArgumentParser()
     args.add_argument("--binary", default="target/release/weeny-queue")
+    args.add_argument("--journal", action="store_true")
     args.add_argument("--segments", action="store_true")
     args.add_argument("--vm", help="container running the disposable power-cut fixture")
     args.add_argument("--port", type=int)
@@ -42,7 +43,7 @@ def main():
             if opt.vm:
                 subprocess.run(["docker","exec","-d",opt.vm,"/fixture/start"], check=True)
             else:
-                proc=subprocess.Popen([opt.binary,"serve","--listen",f"127.0.0.1:{port}","--data-dir",state]+(["--segments"] if opt.segments else []))
+                proc=subprocess.Popen([opt.binary,"serve","--listen",f"127.0.0.1:{port}","--data-dir",state]+(["--segments"] if opt.segments else ["--journal"] if opt.journal else []))
             end=time.monotonic()+120
             while time.monotonic()<end:
                 try:client.list_queues();return

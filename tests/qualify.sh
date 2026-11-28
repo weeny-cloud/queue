@@ -13,13 +13,13 @@ image=debian:bookworm-slim
 bin="$root/target/queue-linux-bench"
 if [[ "${VM:-1}" = 1 ]]; then
  docker build -t wq-qualification-vm tests/vm
- docker run -d --name "$name" -p 127.0.0.1:19325:9324 -v "$bin:/candidate:ro" wq-qualification-vm >/dev/null
+ docker run -d --name "$name" -e "VM_ENGINE=${VM_ENGINE:-sqlite}" -p 127.0.0.1:19325:9324 -v "$bin:/candidate:ro" wq-qualification-vm >/dev/null
  "$py" tests/crash.py --port 19325 --vm "$name" --report "$out/hard-vm.json" || { docker exec "$name" tail -40 /fixture/serial.log || true;exit 1; }
  clean
 fi
 (cd bench && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -o ../target/backlog ./cmd/backlog)
 for mode in ${MODES:-sqlite segments};do
- extra=();if [[ $mode = segments ]];then extra+=(--segments);fi
+ extra=();if [[ $mode = segments ]];then extra+=(--segments);elif [[ $mode = journal ]];then extra+=(--journal);fi
  if [[ "${FULL_DISK:-1}" = 1 ]];then
  docker run -d --name "$name" -p 127.0.0.1:19326:9324 --tmpfs /data:size=8m -v "$bin:/wq:ro" -e WEENY_QUEUE_ACCESS_KEY=bench -e WEENY_QUEUE_SECRET_KEY=bench-secret "$image" sh -c 'dd if=/dev/zero of=/data/test-reserve bs=1M count=2 && exec /wq serve --listen 0.0.0.0:9324 --public-url http://127.0.0.1:19326 --data-dir /data "$@"' -- ${extra[@]+"${extra[@]}"} >/dev/null
  sleep 1

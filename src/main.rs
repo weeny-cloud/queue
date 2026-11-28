@@ -2,6 +2,7 @@ mod api;
 mod auth;
 mod db;
 mod error;
+mod journal;
 mod payload;
 #[cfg(test)]
 mod storage_tests;
@@ -51,6 +52,9 @@ enum Command {
         tls_cert: Option<PathBuf>,
         #[arg(long, requires = "tls_cert")]
         tls_key: Option<PathBuf>,
+        /// Use the experimental append-only journal in a separate data directory.
+        #[arg(long)]
+        journal: bool,
         /// Development benchmark candidate. Available only in experimental builds.
         #[cfg(feature = "bench-segments")]
         #[arg(long)]
@@ -161,7 +165,45 @@ fn now() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-fn writer(mut db: db::Db, ctx: api::Context, mut rx: mpsc::Receiver<Job>, wake: Waiters) {
+enum Engine {
+    Sqlite(db::Db),
+    Journal(Box<journal::Journal>),
+}
+
+/// Append claimed long polls to the same commit as their producer. Each
+/// storage engine supplies its own atomic operation and durability barrier.
+fn execute_batch(
+    batch: &mut Vec<Job>,
+    wake: &Waiters,
+    results: &mut Vec<error::Result<Value>>,
+    mut run: impl FnMut(&Job) -> error::Result<Value>,
+) -> error::Result<()> {
+    let mut i = 0;
+    while i < batch.len() {
+        let j = &batch[i];
+        i += 1;
+        let answer = if j.op == "_maintenance" {
+            Ok(json!({}))
+        } else {
+            run(j)
+        };
+        if let Err(e) = &answer
+            && e.status >= 500
+        {
+            return Err(Error::internal(&e.message));
+        }
+        if answer.is_ok()
+            && j.op == "SendMessage"
+            && let Some(receiver) = wake.claim(&j.p)
+        {
+            batch.push(receiver);
+        }
+        results.push(answer);
+    }
+    Ok(())
+}
+
+fn writer(mut db: Engine, ctx: api::Context, mut rx: mpsc::Receiver<Job>, wake: Waiters) {
     let mut last = std::time::Instant::now();
     while let Some(first) = rx.blocking_recv() {
         let mut batch = vec![first];
@@ -174,42 +216,38 @@ fn writer(mut db: db::Db, ctx: api::Context, mut rx: mpsc::Receiver<Job>, wake: 
         let mut results = vec![];
 
         let commit = (|| -> error::Result<()> {
-            let mut tx = db.conn.transaction()?;
-            let mut index = 0;
-            while index < batch.len() {
-                let j = &batch[index];
-                index += 1;
-                if j.op == "_maintenance" {
-                    results.push(Ok(json!({})));
-                    continue;
-                }
-                let sp = tx.savepoint()?;
-                let answer = ctx.run(&sp, &mut db.segments, &j.op, &j.p, now());
-                match &answer {
-                    Ok(_) => {
-                        sp.commit()?;
+            match &mut db {
+                Engine::Sqlite(db) => {
+                    let mut tx = db.conn.transaction()?;
+                    execute_batch(&mut batch, &wake, &mut results, |j| {
+                        let sp = tx.savepoint()?;
+                        let answer = ctx.run(&sp, &mut db.segments, &j.op, &j.p, now());
+                        if answer.is_ok() {
+                            sp.commit()?;
+                        } else {
+                            sp.finish()?;
+                        }
+                        answer
+                    })?;
+                    if let Some(s) = &mut db.segments {
+                        s.flush()?;
                     }
-                    Err(err) if err.status >= 500 => {
-                        return Err(Error::internal(&err.message));
-                    }
-                    Err(_) => {
-                        sp.finish()?;
-                    }
+                    tx.commit()?;
                 }
-                // The producer and an already waiting worker can share a durable
-                // commit. The ordinary ReceiveMessage path owns lease semantics.
-                if answer.is_ok()
-                    && j.op == "SendMessage"
-                    && let Some(receiver) = wake.claim(&j.p)
-                {
-                    batch.push(receiver);
+                Engine::Journal(db) => {
+                    let result = execute_batch(&mut batch, &wake, &mut results, |j| {
+                        db.run(&ctx, &j.op, &j.p, now())
+                    })
+                    .and_then(|()| db.flush());
+                    if result.is_err()
+                        && let Err(e) = db.rollback()
+                    {
+                        eprintln!("Journal rollback failed: {}", e.message);
+                        std::process::exit(1);
+                    }
+                    result?;
                 }
-                results.push(answer);
             }
-            if let Some(s) = &mut db.segments {
-                s.flush()?;
-            }
-            tx.commit()?;
             Ok(())
         })();
         match commit {
@@ -228,8 +266,15 @@ fn writer(mut db: db::Db, ctx: api::Context, mut rx: mpsc::Receiver<Job>, wake: 
             }
         }
         if last.elapsed() > Duration::from_secs(1) {
-            if let Err(e) = db.maintain(now()) {
+            let maintenance = match &mut db {
+                Engine::Sqlite(d) => d.maintain(now()),
+                Engine::Journal(d) => d.maintain(now()),
+            };
+            if let Err(e) = maintenance {
                 eprintln!("maintenance: {}", e.message);
+                if matches!(db, Engine::Journal(_)) {
+                    std::process::exit(1);
+                }
             }
             last = std::time::Instant::now();
         }
@@ -350,6 +395,7 @@ async fn main() -> Result<()> {
         secret_key,
         tls_cert,
         tls_key,
+        journal,
         #[cfg(feature = "bench-segments")]
         segments,
     } = Cli::parse().command;
@@ -374,7 +420,15 @@ async fn main() -> Result<()> {
         .trim_end_matches('/')
         .to_owned();
     let ctx = api::Context { base, region };
-    let db = db::Db::open(&data_dir, segments).map_err(|e| anyhow::anyhow!("{}", e.message))?;
+    if journal && segments {
+        bail!("Select only one storage engine");
+    }
+    let db = if journal {
+        journal::Journal::open(&data_dir).map(|j| Engine::Journal(Box::new(j)))
+    } else {
+        db::Db::open(&data_dir, segments).map(Engine::Sqlite)
+    }
+    .map_err(|e| anyhow::anyhow!("{}", e.message))?;
     let (tx, rx) = mpsc::channel(512);
     let wake = Waiters::default();
     let changed = wake.clone();

@@ -22,13 +22,19 @@ pub struct Context {
     pub region: String,
 }
 impl Context {
-    fn arn(&self, name: &str) -> String {
+    pub(crate) fn arn(&self, name: &str) -> String {
         format!("arn:aws:sqs:{}:000000000000:{name}", self.region)
     }
-    fn url(&self, name: &str) -> String {
+    pub(crate) fn url(&self, name: &str) -> String {
         format!("{}/000000000000/{name}", self.base)
     }
-    fn apply_attrs(&self, c: &Connection, a: &mut Value, input: &Value, name: &str) -> Result<()> {
+    pub(crate) fn apply_attrs(
+        &self,
+        a: &mut Value,
+        input: &Value,
+        name: &str,
+        check_queue: impl Fn(&str) -> Result<()>,
+    ) -> Result<()> {
         if input.is_null() {
             return Ok(());
         }
@@ -58,7 +64,7 @@ impl Context {
                     if arn != self.arn(target) || target == name {
                         return Err(Error::invalid("Invalid dead-letter target"));
                     }
-                    queue(c, target)?;
+                    check_queue(target)?;
                     a[k] = v.clone();
                     continue;
                 }
@@ -92,24 +98,15 @@ impl Context {
             }
             return Ok(out);
         }
-        let name = match op {
-            "CreateQueue" | "GetQueueUrl" => text(p, "QueueName")?,
-            _ => text(p, "QueueUrl")?.rsplit('/').next().unwrap_or(""),
-        };
-        if name.is_empty()
-            || name.len() > 80
-            || !name
-                .bytes()
-                .all(|x| x.is_ascii_alphanumeric() || x == b'-' || x == b'_')
-        {
-            return Err(Error::invalid("Expected a Standard queue name"));
-        }
+        let name = queue_name(op, p)?;
         if op == "CreateQueue" {
             if p.get("tags").is_some() {
                 return Err(Error::invalid("Queue tags unsupported"));
             }
             let mut attrs = defaults();
-            self.apply_attrs(c, &mut attrs, &p["Attributes"], name)?;
+            self.apply_attrs(&mut attrs, &p["Attributes"], name, |n| {
+                queue(c, n).map(|_| ())
+            })?;
             c.execute(
                 "INSERT OR IGNORE INTO queues(name,attrs) VALUES(?,?)",
                 params![name, attrs.to_string()],
@@ -136,7 +133,7 @@ impl Context {
             }
             "SetQueueAttributes" => {
                 let old_retention = attr(&a, "MessageRetentionPeriod");
-                self.apply_attrs(c, &mut a, &p["Attributes"], name)?;
+                self.apply_attrs(&mut a, &p["Attributes"], name, |n| queue(c, n).map(|_| ()))?;
                 let retention = attr(&a, "MessageRetentionPeriod");
                 if retention != old_retention {
                     c.execute(
@@ -178,33 +175,7 @@ impl Context {
                 single(c, s, op, p, q, &a, now)
             }
             "SendMessageBatch" | "DeleteMessageBatch" | "ChangeMessageVisibilityBatch" => {
-                let entries = p["Entries"]
-                    .as_array()
-                    .ok_or_else(|| Error::invalid("Expected Entries"))?;
-                if entries.is_empty() || entries.len() > 10 {
-                    return Err(Error::invalid("Batch size must be 1..10"));
-                }
-                if op == "SendMessageBatch"
-                    && entries.iter().map(message_size).sum::<usize>() > 1_048_576
-                {
-                    return Err(Error::bad(
-                        "BatchRequestTooLong",
-                        "Combined batch payload exceeds 1 MiB",
-                    ));
-                }
-                let mut ids = std::collections::HashSet::new();
-                for e in entries {
-                    let id = text(e, "Id")?;
-                    if id.is_empty()
-                        || id.len() > 80
-                        || !id
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-                        || !ids.insert(id)
-                    {
-                        return Err(Error::invalid("Invalid or repeated batch Id"));
-                    }
-                }
+                let entries = batch_entries(op, p)?;
                 let mut ok = vec![];
                 let mut failed = vec![];
                 for e in entries {
@@ -299,38 +270,15 @@ impl Context {
             let payload: Value = serde_json::from_slice(&bytes).map_err(Error::internal)?;
             let receipt = Uuid::new_v4().to_string();
             c.prepare_cached("UPDATE messages SET receipt=?,ready=?,deliveries=deliveries+1,first_received=coalesce(first_received,?) WHERE seq=?")?.execute(params![receipt,now+vis*1000,now,seq])?;
-            let mut msg = json!({"MessageId":id,"ReceiptHandle":receipt,"Body":payload["body"],"MD5OfBody":payload["digest"]});
-            let attr_names = p["MessageAttributeNames"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
-            if let Some(mut attrs) = payload["attrs"].as_object().cloned() {
-                attrs.retain(|k, _| {
-                    attr_names.iter().filter_map(Value::as_str).any(|n| {
-                        n == "All"
-                            || n == ".*"
-                            || n == k
-                            || n.strip_suffix(".*")
-                                .is_some_and(|pre| k.starts_with(&format!("{pre}.")))
-                    })
-                });
-                if !attrs.is_empty() {
-                    let v = Value::Object(attrs);
-                    msg["MD5OfMessageAttributes"] = json!(attr_digest(&v)?);
-                    msg["MessageAttributes"] = v;
-                }
-            }
-            let mut sys = json!({"SentTimestamp":sent.to_string(),"ApproximateReceiveCount":(n+1).to_string(),"ApproximateFirstReceiveTimestamp":first.unwrap_or(now).to_string()});
-            let names = p
-                .get("MessageSystemAttributeNames")
-                .or_else(|| p.get("AttributeNames"))
-                .and_then(Value::as_array);
-            sys.as_object_mut()
-                .unwrap()
-                .retain(|k, _| names.is_some_and(|n| n.iter().any(|v| v == "All" || v == k)));
-            if sys.as_object().is_some_and(|o| !o.is_empty()) {
-                msg["Attributes"] = sys;
-            }
+            let msg = delivery(
+                p,
+                &payload,
+                &id,
+                &receipt,
+                sent,
+                n + 1,
+                first.unwrap_or(now),
+            )?;
             out.push(msg)
         }
         let mut response = json!({"Messages":out});
@@ -354,7 +302,7 @@ impl Context {
         Ok(response)
     }
 }
-fn attr(a: &Value, k: &str) -> i64 {
+pub(crate) fn attr(a: &Value, k: &str) -> i64 {
     a[k].as_str().and_then(|s| s.parse().ok()).unwrap_or(0)
 }
 fn message_size(p: &Value) -> usize {
@@ -388,44 +336,9 @@ fn single(
     now: i64,
 ) -> Result<Value> {
     if op == "SendMessage" {
-        if [
-            "MessageGroupId",
-            "MessageDeduplicationId",
-            "MessageSystemAttributes",
-        ]
-        .iter()
-        .any(|key| p.get(key).is_some())
-        {
-            return Err(Error::bad(
-                "UnsupportedOperation",
-                "FIFO, fair-queue group IDs and system attributes are unsupported",
-            ));
-        }
-        let body = text(p, "MessageBody")?;
-        if body.is_empty()
-            || body.chars().any(|c| {
-                !(matches!(c, '\t' | '\n' | '\r')
-                    || matches!(c as u32,0x20..=0xd7ff|0xe000..=0xfffd|0x10000..=0x10ffff))
-            })
-        {
-            return Err(Error::invalid("Invalid message contents"));
-        }
-        let digest = md5hex(body.as_bytes());
-        let attrs = &p["MessageAttributes"];
-        let ad = attr_digest(attrs)?;
-        let size = message_size(p);
-        if size > attr(a, "MaximumMessageSize") as usize {
-            return Err(Error::invalid("Message exceeds MaximumMessageSize"));
-        }
-        let delay = number(
-            p.get("DelaySeconds"),
-            attr(a, "DelaySeconds"),
-            0,
-            900,
-            "DelaySeconds",
-        )?;
-        let data = serde_json::to_vec(&json!({"body":body,"digest":digest,"attrs":attrs}))
-            .map_err(Error::internal)?;
+        let (payload, ad, delay) = prepare_message(p, a)?;
+        let digest = &payload["digest"];
+        let data = serde_json::to_vec(&payload).map_err(Error::internal)?;
         let id = Uuid::new_v4().to_string();
         let ready = now + 1000 * delay;
         let expires = now + 1000 * attr(a, "MessageRetentionPeriod");
@@ -476,4 +389,137 @@ fn single(
         params![now + 1000 * vis, seq],
     )?;
     Ok(json!({}))
+}
+
+pub(crate) fn queue_name<'a>(op: &str, p: &'a Value) -> Result<&'a str> {
+    let name = match op {
+        "CreateQueue" | "GetQueueUrl" => text(p, "QueueName")?,
+        _ => text(p, "QueueUrl")?.rsplit('/').next().unwrap_or(""),
+    };
+    if name.is_empty()
+        || name.len() > 80
+        || !name
+            .bytes()
+            .all(|x| x.is_ascii_alphanumeric() || x == b'-' || x == b'_')
+    {
+        return Err(Error::invalid("Expected a Standard queue name"));
+    }
+    Ok(name)
+}
+
+pub(crate) fn batch_entries<'a>(op: &str, p: &'a Value) -> Result<&'a Vec<Value>> {
+    let entries = p["Entries"]
+        .as_array()
+        .ok_or_else(|| Error::invalid("Expected Entries"))?;
+    if entries.is_empty() || entries.len() > 10 {
+        return Err(Error::invalid("Batch size must be 1..10"));
+    }
+    if op == "SendMessageBatch" && entries.iter().map(message_size).sum::<usize>() > 1_048_576 {
+        return Err(Error::bad(
+            "BatchRequestTooLong",
+            "Combined batch payload exceeds 1 MiB",
+        ));
+    }
+    let mut ids = std::collections::HashSet::new();
+    for e in entries {
+        let id = text(e, "Id")?;
+        if id.is_empty()
+            || id.len() > 80
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            || !ids.insert(id)
+        {
+            return Err(Error::invalid("Invalid or repeated batch Id"));
+        }
+    }
+    Ok(entries)
+}
+
+pub(crate) fn prepare_message(p: &Value, a: &Value) -> Result<(Value, Option<String>, i64)> {
+    if [
+        "MessageGroupId",
+        "MessageDeduplicationId",
+        "MessageSystemAttributes",
+    ]
+    .iter()
+    .any(|key| p.get(key).is_some())
+    {
+        return Err(Error::bad(
+            "UnsupportedOperation",
+            "FIFO, fair-queue group IDs and system attributes are unsupported",
+        ));
+    }
+    let body = text(p, "MessageBody")?;
+    if body.is_empty()
+        || body.chars().any(|c| {
+            !(matches!(c, '\t' | '\n' | '\r')
+                || matches!(c as u32,0x20..=0xd7ff|0xe000..=0xfffd|0x10000..=0x10ffff))
+        })
+    {
+        return Err(Error::invalid("Invalid message contents"));
+    }
+    let digest = md5hex(body.as_bytes());
+    let attrs = &p["MessageAttributes"];
+    let ad = attr_digest(attrs)?;
+    let size = message_size(p);
+    if size > attr(a, "MaximumMessageSize") as usize {
+        return Err(Error::invalid("Message exceeds MaximumMessageSize"));
+    }
+    let delay = number(
+        p.get("DelaySeconds"),
+        attr(a, "DelaySeconds"),
+        0,
+        900,
+        "DelaySeconds",
+    )?;
+    Ok((
+        json!({"body":body,"digest":digest,"attrs":attrs}),
+        ad,
+        delay,
+    ))
+}
+
+pub(crate) fn delivery(
+    p: &Value,
+    payload: &Value,
+    id: &str,
+    receipt: &str,
+    sent: i64,
+    count: i64,
+    first: i64,
+) -> Result<Value> {
+    let mut msg = json!({"MessageId":id,"ReceiptHandle":receipt,"Body":payload["body"],"MD5OfBody":payload["digest"]});
+    let attr_names = p["MessageAttributeNames"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    if let Some(mut attrs) = payload["attrs"].as_object().cloned() {
+        attrs.retain(|k, _| {
+            attr_names.iter().filter_map(Value::as_str).any(|n| {
+                n == "All"
+                    || n == ".*"
+                    || n == k
+                    || n.strip_suffix(".*")
+                        .is_some_and(|pre| k.starts_with(&format!("{pre}.")))
+            })
+        });
+        if !attrs.is_empty() {
+            let v = Value::Object(attrs);
+            msg["MD5OfMessageAttributes"] = json!(attr_digest(&v)?);
+            msg["MessageAttributes"] = v;
+        }
+    }
+    let mut sys = json!({"SentTimestamp":sent.to_string(),"ApproximateReceiveCount":count.to_string(),"ApproximateFirstReceiveTimestamp":first.to_string()});
+    let names = p
+        .get("MessageSystemAttributeNames")
+        .or_else(|| p.get("AttributeNames"))
+        .and_then(Value::as_array);
+    sys.as_object_mut()
+        .unwrap()
+        .retain(|k, _| names.is_some_and(|n| n.iter().any(|v| v == "All" || v == k)));
+    if sys.as_object().is_some_and(|o| !o.is_empty()) {
+        msg["Attributes"] = sys;
+    }
+    Ok(msg)
 }

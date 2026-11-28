@@ -1,7 +1,7 @@
 name: Linux verification
 on:
   push:
-    branches: [main, feat/durable-queue]
+    branches: [main, feat/durable-queue, perf/journal]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -35,6 +35,7 @@ jobs:
           .venv/bin/python tests/tls.py target/weeny-queue-linux-${{ matrix.arch }}
           .venv/bin/python tests/crash.py --binary target/queue-linux-bench
           .venv/bin/python tests/crash.py --binary target/queue-linux-bench --segments
+          .venv/bin/python tests/crash.py --binary target/queue-linux-bench --journal
       - run: |
           target/weeny-queue-linux-${{ matrix.arch }} serve --listen 127.0.0.1:19324 --data-dir "$RUNNER_TEMP/queue" &
           pid=$!
@@ -50,7 +51,7 @@ jobs:
           name: weeny-queue-linux-${{ matrix.arch }}
           path: target/weeny-queue-linux-${{ matrix.arch }}
   benchmark:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[bench-linux]') || contains(github.event.head_commit.message, '[bench-quorum]')))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[bench-linux]') || contains(github.event.head_commit.message, '[bench-quorum]') || contains(github.event.head_commit.message, '[compare-lavin]')))
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -62,7 +63,7 @@ jobs:
       - run: bash bench/build.sh
       - run: OUT="$GITHUB_WORKSPACE/bench/runs/linux" bash bench/local.sh
         env:
-          MODES: ${{ contains(github.event.head_commit.message, '[bench-quorum]') && 'quorum' || 'sqlite segments rabbitmq lavinmq quorum' }}
+          MODES: ${{ contains(github.event.head_commit.message, '[compare-lavin]') && 'journal lavinmq sqlite' || contains(github.event.head_commit.message, '[bench-quorum]') && 'quorum' || 'sqlite segments rabbitmq lavinmq quorum' }}
       - run: python3 bench/report.py bench/runs/linux bench/runs/linux
       - uses: actions/upload-artifact@v4
         if: always()
@@ -71,11 +72,11 @@ jobs:
           path: bench/runs/linux
 
   qualification:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[qualify-linux]') || contains(github.event.head_commit.message, '[qualify-vm]')))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[qualify-linux]') || contains(github.event.head_commit.message, '[qualify-vm]') || contains(github.event.head_commit.message, '[qualify-journal]')))
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(contains(github.event.head_commit.message, '[qualify-vm]') && '["vm"]' || '["vm","sqlite","segments"]') }}
+        suite: ${{ fromJSON(contains(github.event.head_commit.message, '[qualify-journal]') && '["journal","journal-vm"]' || contains(github.event.head_commit.message, '[qualify-vm]') && '["vm"]' || '["vm","sqlite","segments"]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:
@@ -87,7 +88,9 @@ jobs:
       - run: bash bench/build.sh
       - run: python3 -m venv .venv && .venv/bin/pip install boto3
       - run: |
-          if [[ "$SUITE" = vm ]]; then
+          if [[ "$SUITE" = journal-vm ]]; then
+            VM_ENGINE=journal MODES=journal VM=1 FULL_DISK=0 BACKLOG=0 bash tests/qualify.sh
+          elif [[ "$SUITE" = vm ]]; then
             VM=1 FULL_DISK=0 BACKLOG=0 bash tests/qualify.sh
           else
             VM=0 MODES="$SUITE" bash tests/qualify.sh

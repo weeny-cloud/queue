@@ -21,6 +21,9 @@ impl Db {
             .open(dir.join("writer.lock"))?;
         lock.try_lock_exclusive()
             .map_err(|_| Error::invalid("Data directory already in use"))?;
+        if dir.join("queue.journal").exists() {
+            return Err(Error::invalid("This directory contains a journal queue"));
+        }
         let conn = Connection::open(dir.join("queue.sqlite3"))?;
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA cache_size=-8192; PRAGMA busy_timeout=5000;")?;
         conn.execute_batch(
