@@ -2,9 +2,24 @@
 
 A single-node work queue for Linux. Send a job with an existing SQS client, give a worker a time-limited lease, and delete it when the work is done. Queue state lives in one local data directory. The server and benchmark code are MIT licensed.
 
+At 1,000 individual 1 KiB jobs/s on the measured Linux host, SQLite used **9.3 MiB** of end-of-run cgroup memory, with **2.75 ms p99** from scheduled send to confirmation and **2.73 ms p99** to delivery. LavinMQ delivered at **1.23 ms p99** on the same host. Under a 1 GiB limit, Weeny filled one million jobs in 103 seconds and drained them in 132 seconds. [Full benchmark, raw measurements and recovery results](bench/results/README.md).
+
 ## Run a worker against it
 
-Build with stable Rust using `cargo build --release --locked`, or download a Linux binary from the [alpha releases](https://github.com/weeny-cloud/queue/releases). Make the binary executable and run:
+Build with stable Rust using `cargo build --release --locked`, or download a Linux binary from the [alpha releases](https://github.com/weeny-cloud/queue/releases). The archives include the executable, systemd unit and dependency licenses. On x86-64 Linux:
+
+```sh
+base=https://github.com/weeny-cloud/queue/releases/download/v0.1.0-alpha.1
+archive=weeny-queue-linux-amd64.tar.gz
+curl -fLO "$base/$archive"
+curl -fLO "$base/SHA256SUMS"
+grep "  $archive$" SHA256SUMS | sha256sum -c -
+tar xzf "$archive"
+cd weeny-queue-linux-amd64
+./weeny-queue serve --data-dir ./queue-data
+```
+
+Use the `arm64` archive and directory on AArch64 Linux. When the binary is on the path, start it with
 
 ```sh
 weeny-queue serve --data-dir ./queue-data

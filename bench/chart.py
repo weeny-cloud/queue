@@ -4,7 +4,7 @@ from pathlib import Path
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from matplotlib.ticker import FuncFormatter
+from matplotlib.ticker import FuncFormatter, NullFormatter
 
 data=json.loads(Path(sys.argv[1]).read_text())
 labels={"sqlite":"Weeny · SQLite","segments":"Weeny · segments","rabbitmq":"RabbitMQ · classic","quorum":"RabbitMQ · quorum (1 node)","lavinmq":"LavinMQ"}
@@ -19,6 +19,10 @@ for ax,field,title in zip(axes,["send_p99_ms","delivery_p99_ms"],["Publisher con
             mid=statistics.median(values);y=index+(.13 if j else -.13)
             ax.errorbar(mid,y,xerr=[[mid-min(values)],[max(values)-mid]],color=palette[mode],marker="s" if j else "o",mfc=palette[mode] if j else "white",ms=6,capsize=2)
     ax.set(yticks=range(len(labels)),yticklabels=list(labels.values()),ylim=(len(labels)-.35,-.65),xscale="log",xlabel="p99 latency (milliseconds, log scale)",title=title)
+    low,high=ax.get_xlim()
+    ticks=[v for v in [1,2,5,10,20,50,100,200,500] if low <= v <= high]
+    ax.set_xticks(ticks)
+    ax.xaxis.set_minor_formatter(NullFormatter())
     ax.xaxis.set_major_formatter(FuncFormatter(lambda value,_:f"{value:g}"))
     ax.grid(axis="x",alpha=.2,which="both");ax.spines[["top","right","left"]].set_visible(False)
 axes[0].plot([],[],"o",mfc="white",mec="#444",label="100 jobs/s")

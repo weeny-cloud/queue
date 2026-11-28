@@ -1,0 +1,12 @@
+{
+  "mode": "hard VM power cut",
+  "confirmed": 231,
+  "confirmed_deletes": 20,
+  "ambiguous_sends": 29,
+  "ambiguous_recovered": 0,
+  "missing_confirmed": 0,
+  "deleted_reappeared": 0,
+  "duplicate_during_drain": 0,
+  "unexpected": 0,
+  "restart_to_ready_ms": 8227.24
+}

@@ -1,0 +1,1 @@
+{"drain_batch_cycle_p99_ms":36.045,"drain_seconds":79.347172391,"fill_seconds":62.37980582,"messages":1000000,"payload_bytes":1024,"received_distinct":1000000,"stragglers_redelivered":10000}
