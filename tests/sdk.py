@@ -63,6 +63,14 @@ try:
     assert not recv(handoff, WaitTimeSeconds=1)
     send(handoff, "after-timeout")
     assert recv(handoff)[0]["Body"] == "after-timeout"
+    retryq = new(name + "-expiry", VisibilityTimeout="1")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        waiting = [pool.submit(recv, retryq, WaitTimeSeconds=7) for _ in range(2)]
+        time.sleep(.15)
+        send(retryq, "redeliver")
+        both = [task.result(timeout=4)[0] for task in waiting]
+        assert both[0]["MessageId"] == both[1]["MessageId"]
+        assert both[0]["ReceiptHandle"] != both[1]["ReceiptHandle"]
     print("PASS concurrent long polls, unique leases, and cancelled waiter cleanup")
     print("PASS boto3 lifecycle, attributes, batch failures, leases, long polling, DLQ and purge")
 finally:

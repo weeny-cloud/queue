@@ -133,6 +133,9 @@ impl Waiters {
             }
         }
         if let Some(w) = map.get(Self::key(&j.p)).and_then(Weak::upgrade) {
+            if response.get("_recheck").is_some() {
+                w.changed.notify_waiters();
+            }
             match j.op.as_str() {
                 "SendMessage" | "ChangeMessageVisibility" => w.changed.notify_one(),
                 "SendMessageBatch" | "ChangeMessageVisibilityBatch" => {
@@ -273,6 +276,7 @@ async fn handle(State(state): State<Server>, uri: Uri, h: HeaderMap, body: Bytes
             let mut value = rx.await.map_err(Error::internal)??;
             let out = value.as_object_mut().expect("operations return an object");
             out.remove("_notify");
+            out.remove("_recheck");
             let wait = out.remove("_wait").and_then(|v| v.as_u64());
             let delay = out.remove("_next").and_then(|v| v.as_u64());
             let Some(wait) = wait else { return Ok(value) };
@@ -311,6 +315,10 @@ async fn handle(State(state): State<Server>, uri: Uri, h: HeaderMap, body: Bytes
                     .as_object_mut()
                     .expect("receive result")
                     .remove("_notify");
+                value
+                    .as_object_mut()
+                    .expect("receive result")
+                    .remove("_recheck");
                 return Ok(value);
             }
         }

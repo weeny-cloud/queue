@@ -57,8 +57,8 @@ for mode in ${MODES:-sqlite segments rabbitmq lavinmq}; do
       gzip "$out/saturation/$mode-$pressure-1.csv"
     done
     case "$mode" in
-      lavinmq) docker run --rm --network "$network" --entrypoint lavinmqperf cloudamqp/lavinmq:2.11.2 amqp throughput --uri="$endpoint" -p -a 1 -c 32 -s 1024 -P 1 -z 10 -l >"$out/lavinmq-native.txt";;
-      rabbitmq) docker run --rm --network "$network" pivotalrabbitmq/perf-test:2.26.0 --uri "$endpoint" --flag persistent --confirm 32 --qos 1 --size 1024 --time 10 >"$out/rabbitmq-native.txt";;
+      lavinmq) docker run --rm --network "$network" --entrypoint lavinmqperf cloudamqp/lavinmq:2.11.2 amqp throughput --uri="$endpoint" -p -a 1 -c 32 -s 1024 --prefetch=1 -z 10 -l >"$out/lavinmq-native.txt";;
+      rabbitmq) docker run --rm --network "$network" pivotalrabbitmq/perf-test:2.26.0 --uri "${endpoint}%2f" --flag persistent --confirm 32 --qos 1 --size 1024 --time 10 >"$out/rabbitmq-native.txt";;
     esac
   fi
   cleanup

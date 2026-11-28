@@ -52,7 +52,7 @@ impl Context {
                     }
                     let pol: Value = serde_json::from_str(s)
                         .map_err(|_| Error::invalid("Invalid RedrivePolicy JSON"))?;
-                    number(pol.get("maxReceiveCount"), 0, 1, 1000, "maxReceiveCount")?;
+                    number(Some(&pol["maxReceiveCount"]), 0, 1, 1000, "maxReceiveCount")?;
                     let arn = text(&pol, "deadLetterTargetArn")?;
                     let target = arn.rsplit(':').next().unwrap_or("");
                     if arn != self.arn(target) || target == name {
@@ -342,6 +342,11 @@ impl Context {
             )?;
             response["_wait"] = json!(wait);
             response["_next"] = json!(next.map(|t| (t - now).max(1)));
+        }
+        if !out.is_empty() && vis < 20 {
+            // A worker already parked on an empty queue may otherwise sleep
+            // through this lease expiry. SQS caps a long poll at 20 seconds.
+            response["_recheck"] = json!(true);
         }
         if moved {
             response["_notify"] = json!(true)
