@@ -48,6 +48,22 @@ try:
     res=client.delete_message_batch(QueueUrl=q,Entries=[{"Id":"del","ReceiptHandle":item["ReceiptHandle"]}]);assert len(res["Successful"])==1
     send(q,"delayed",DelaySeconds=1);assert not recv(q);assert recv(q,WaitTimeSeconds=3)[0]["Body"]=="delayed"
     client.purge_queue(QueueUrl=q);assert recv(q)==[]
+    from concurrent.futures import ThreadPoolExecutor
+    handoff = new(name + "-handoff", VisibilityTimeout="30")
+    with ThreadPoolExecutor(max_workers=24) as pool:
+        waiting = [pool.submit(recv, handoff, WaitTimeSeconds=5) for _ in range(24)]
+        time.sleep(.2)
+        for i in range(24):
+            send(handoff, str(i))
+        jobs = [task.result()[0] for task in waiting]
+    assert {job["Body"] for job in jobs} == {str(i) for i in range(24)}
+    assert not recv(handoff)
+    for job in jobs:
+        client.delete_message(QueueUrl=handoff, ReceiptHandle=job["ReceiptHandle"])
+    assert not recv(handoff, WaitTimeSeconds=1)
+    send(handoff, "after-timeout")
+    assert recv(handoff)[0]["Body"] == "after-timeout"
+    print("PASS concurrent long polls, unique leases, and cancelled waiter cleanup")
     print("PASS boto3 lifecycle, attributes, batch failures, leases, long polling, DLQ and purge")
 finally:
     for url in reversed(qs):client.delete_queue(QueueUrl=url)

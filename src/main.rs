@@ -19,7 +19,7 @@ use clap::{Parser, Subcommand};
 use error::Error;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::{Mutex, Weak},
 };
 use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
@@ -64,7 +64,38 @@ struct Job {
 }
 /// Only wake consumers of the queue whose durable state just changed.
 #[derive(Default, Clone)]
-struct Waiters(Arc<Mutex<HashMap<String, Weak<Notify>>>>);
+struct Waiters(Arc<Mutex<HashMap<String, Weak<QueueWaiters>>>>);
+
+#[derive(Default)]
+struct QueueWaiters {
+    changed: Notify,
+    parked: Mutex<VecDeque<Weak<Mutex<Option<Job>>>>>,
+}
+
+impl QueueWaiters {
+    fn park(&self, job: Job) -> Arc<Mutex<Option<Job>>> {
+        let slot = Arc::new(Mutex::new(Some(job)));
+        let mut queue = self.parked.lock().expect("parked receives");
+        queue.retain(|entry| entry.strong_count() > 0);
+        queue.push_back(Arc::downgrade(&slot));
+        slot
+    }
+
+    fn claim(&self) -> Option<Job> {
+        let mut queue = self.parked.lock().expect("parked receives");
+        while let Some(entry) = queue.pop_front() {
+            let Some(slot) = entry.upgrade() else {
+                continue;
+            };
+            if let Some(job) = slot.lock().expect("receive ownership").take()
+                && !job.reply.is_closed()
+            {
+                return Some(job);
+            }
+        }
+        None
+    }
+}
 impl Waiters {
     fn key(p: &Value) -> &str {
         p["QueueUrl"]
@@ -74,7 +105,7 @@ impl Waiters {
             .next()
             .unwrap_or("")
     }
-    fn register(&self, p: &Value) -> Arc<Notify> {
+    fn register(&self, p: &Value) -> Arc<QueueWaiters> {
         let mut map = self.0.lock().expect("waiter registry");
         if let Some(w) = map.get(Self::key(p)).and_then(Weak::upgrade) {
             return w;
@@ -82,28 +113,36 @@ impl Waiters {
         if map.len() >= 512 {
             map.retain(|_, w| w.strong_count() > 0);
         }
-        let w = Arc::new(Notify::new());
+        let w = Arc::new(QueueWaiters::default());
         map.insert(Self::key(p).to_owned(), Arc::downgrade(&w));
         w
+    }
+    fn claim(&self, p: &Value) -> Option<Job> {
+        self.0
+            .lock()
+            .expect("waiter registry")
+            .get(Self::key(p))?
+            .upgrade()?
+            .claim()
     }
     fn committed(&self, j: &Job, response: &Value) {
         let map = self.0.lock().expect("waiter registry");
         if response.get("_notify").is_some() {
             for w in map.values().filter_map(Weak::upgrade) {
-                w.notify_waiters();
+                w.changed.notify_waiters();
             }
         }
         if let Some(w) = map.get(Self::key(&j.p)).and_then(Weak::upgrade) {
             match j.op.as_str() {
-                "SendMessage" | "ChangeMessageVisibility" => w.notify_one(),
+                "SendMessage" | "ChangeMessageVisibility" => w.changed.notify_one(),
                 "SendMessageBatch" | "ChangeMessageVisibilityBatch" => {
                     if let Some(items) = response["Successful"].as_array() {
                         for _ in items {
-                            w.notify_one();
+                            w.changed.notify_one();
                         }
                     }
                 }
-                "DeleteQueue" | "SetQueueAttributes" => w.notify_waiters(),
+                "DeleteQueue" | "SetQueueAttributes" => w.changed.notify_waiters(),
                 _ => {}
             }
         }
@@ -133,7 +172,10 @@ fn writer(mut db: db::Db, ctx: api::Context, mut rx: mpsc::Receiver<Job>, wake: 
 
         let commit = (|| -> error::Result<()> {
             let mut tx = db.conn.transaction()?;
-            for j in &batch {
+            let mut index = 0;
+            while index < batch.len() {
+                let j = &batch[index];
+                index += 1;
                 if j.op == "_maintenance" {
                     results.push(Ok(json!({})));
                     continue;
@@ -150,6 +192,14 @@ fn writer(mut db: db::Db, ctx: api::Context, mut rx: mpsc::Receiver<Job>, wake: 
                     Err(_) => {
                         sp.finish()?;
                     }
+                }
+                // The producer and an already waiting worker can share a durable
+                // commit. The ordinary ReceiveMessage path owns lease semantics.
+                if answer.is_ok()
+                    && j.op == "SendMessage"
+                    && let Some(receiver) = wake.claim(&j.p)
+                {
+                    batch.push(receiver);
                 }
                 results.push(answer);
             }
@@ -203,11 +253,11 @@ async fn handle(State(state): State<Server>, uri: Uri, h: HeaderMap, body: Bytes
         let wake = if op == "ReceiveMessage" {
             state.wake.register(&p)
         } else {
-            Arc::new(Notify::new())
+            Arc::new(QueueWaiters::default())
         };
         let mut deadline = None;
         loop {
-            let notification = wake.notified();
+            let notification = wake.changed.notified();
             tokio::pin!(notification);
             notification.as_mut().enable();
             let (tx, rx) = oneshot::channel();
@@ -234,7 +284,35 @@ async fn handle(State(state): State<Server>, uri: Uri, h: HeaderMap, body: Bytes
             let timer = delay
                 .map(|d| end.min(tokio::time::Instant::now() + Duration::from_millis(d)))
                 .unwrap_or(end);
-            tokio::select! {_=notification=>{},_=tokio::time::sleep_until(timer)=>{}}
+            let (reply, mut direct) = oneshot::channel();
+            let slot = wake.park(Job {
+                op: op.to_owned(),
+                p: p.clone(),
+                reply,
+            });
+            let delivered = tokio::select! {
+                response = &mut direct => Some(response),
+                _ = notification => None,
+                _ = tokio::time::sleep_until(timer) => None,
+            };
+            let response = match delivered {
+                Some(response) => response,
+                None => {
+                    // If the writer won this race, observe its committed lease.
+                    if slot.lock().expect("receive ownership").take().is_some() {
+                        continue;
+                    }
+                    direct.await
+                }
+            };
+            let mut value = response.map_err(Error::internal)??;
+            if value.get("_wait").is_none() {
+                value
+                    .as_object_mut()
+                    .expect("receive result")
+                    .remove("_notify");
+                return Ok(value);
+            }
         }
     }
     .await;
