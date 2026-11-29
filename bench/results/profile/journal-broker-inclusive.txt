@@ -1,0 +1,331 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 772 of event 'cpu-clock'
+# Event count (approx.): 7958762616
+#
+# Children Self Shared Object Symbol IPC [IPC Coverage]
+#
+90.80% 0.00% libc.so.6 [.] __clone
+90.80% 0.00% libc.so.6 [.] 0x00007fb4ec7a1b84
+90.80% 0.00% wq [.] <std::sys::thread::unix::Thread>::new::thread_start
+67.62% 0.39% wq [.] <tokio::runtime::scheduler::multi_thread::worker::Context>::run
+67.62% 0.00% wq [.] <std::thread::lifecycle::spawn_unchecked<<tokio::runtime::blocking::pool::Spawner>::spawn_thread::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+67.62% 0.00% wq [.] <tokio::runtime::blocking::pool::Inner>::run
+67.62% 0.00% wq [.] <tokio::runtime::blocking::task::BlockingTask<<tokio::runtime::scheduler::multi_thread::worker::Launch>::launch::{closure#0}> as core::future::future::Future>::poll
+67.62% 0.00% wq [.] <tokio::runtime::context::scoped::Scoped<tokio::runtime::scheduler::Context>>::set::<tokio::runtime::scheduler::multi_thread::worker::run::{closure#0}::{closure#0}, ()>
+67.62% 0.00% wq [.] <tokio::runtime::task::core::Core<tokio::runtime::blocking::task::BlockingTask<<tokio::runtime::scheduler::multi_thread::worker::Launch>::launch::{closure#0}>, tokio::runtime::blocking::schedule::BlockingSchedule>>::poll
+67.62% 0.00% wq [.] <tokio::runtime::task::harness::Harness<tokio::runtime::blocking::task::BlockingTask<<tokio::runtime::scheduler::multi_thread::worker::Launch>::launch::{closure#0}>, tokio::runtime::blocking::schedule::BlockingSchedule>>::poll
+67.62% 0.00% wq [.] std::sys::backtrace::__rust_begin_short_backtrace::<<tokio::runtime::blocking::pool::Spawner>::spawn_thread::{closure#0}, ()>
+67.62% 0.00% wq [.] tokio::runtime::context::runtime::enter_runtime::<tokio::runtime::scheduler::multi_thread::worker::run::{closure#0}, ()>
+67.62% 0.00% wq [.] tokio::runtime::scheduler::multi_thread::worker::run
+60.36% 0.13% wq [.] <tokio::runtime::scheduler::multi_thread::worker::Context>::run_task
+59.97% 0.00% wq [.] <tokio::runtime::task::harness::Harness<axum::serve::handle_connection<tokio::net::tcp::listener::TcpListener, axum::routing::Router, axum::routing::Router>::{closure#0}::{closure#3}, alloc::sync::Arc<tokio::runtime::scheduler::multi_thread::handle::Handle>>>::poll
+59.72% 0.13% wq [.] <tokio::runtime::task::core::Core<axum::serve::handle_connection<tokio::net::tcp::listener::TcpListener, axum::routing::Router, axum::routing::Router>::{closure#0}::{closure#3}, alloc::sync::Arc<tokio::runtime::scheduler::multi_thread::handle::Handle>>>::poll
+59.59% 0.13% wq [.] <core::future::poll_fn::PollFn<axum::serve::handle_connection<tokio::net::tcp::listener::TcpListener, axum::routing::Router, axum::routing::Router>::{closure#0}::{closure#3}::{closure#0}> as core::future::future::Future>::poll
+59.59% 0.00% wq [.] axum::serve::handle_connection::<tokio::net::tcp::listener::TcpListener, axum::routing::Router, axum::routing::Router>::{closure#0}::{closure#3}
+59.07% 0.39% wq [.] <hyper::server::conn::http1::UpgradeableConnection<hyper_util::common::rewind::Rewind<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>>, hyper_util::service::glue::TowerToHyperService<tower::util::map_request::MapRequest<axum::routing::Router, axum::serve::handle_connection<tokio::net::tcp::listener::TcpListener, axum::routing::Router, axum::routing::Router>::{closure#0}::{closure#2}>>> as core::future::future::Future>::poll
+59.07% 0.13% wq [.] <hyper_util::server::conn::auto::UpgradeableConnection<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>, hyper_util::service::glue::TowerToHyperService<tower::util::map_request::MapRequest<axum::routing::Router, axum::serve::handle_connection<tokio::net::tcp::listener::TcpListener, axum::routing::Router, axum::routing::Router>::{closure#0}::{closure#2}>>, hyper_util::rt::tokio::TokioExecutor> as core::future::future::Future>::poll
+58.68% 0.52% wq [.] <hyper::proto::h1::dispatch::Dispatcher<hyper::proto::h1::dispatch::Server<hyper_util::service::glue::TowerToHyperService<tower::util::map_request::MapRequest<axum::routing::Router, axum::serve::handle_connection<tokio::net::tcp::listener::TcpListener, axum::routing::Router, axum::routing::Router>::{closure#0}::{closure#2}>>, hyper::body::incoming::Incoming>, axum_core::body::Body, hyper_util::common::rewind::Rewind<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>>, hyper::proto::h1::role::Server>>::poll_catch
+38.99% 0.39% [kernel.kallsyms] [.] do_syscall_64
+38.99% 0.00% [kernel.kallsyms] [.] entry_SYSCALL_64_after_hwframe
+37.31% 0.26% wq [.] <hyper::proto::h1::dispatch::Dispatcher<hyper::proto::h1::dispatch::Server<hyper_util::service::glue::TowerToHyperService<tower::util::map_request::MapRequest<axum::routing::Router, axum::serve::handle_connection<tokio::net::tcp::listener::TcpListener, axum::routing::Router, axum::routing::Router>::{closure#0}::{closure#2}>>, hyper::body::incoming::Incoming>, axum_core::body::Body, hyper_util::common::rewind::Rewind<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>>, hyper::proto::h1::role::Server>>::poll_write
+36.14% 0.13% wq [.] <hyper_util::service::oneshot::Oneshot<tower::util::map_request::MapRequest<axum::routing::Router, axum::serve::handle_connection<tokio::net::tcp::listener::TcpListener, axum::routing::Router, axum::routing::Router>::{closure#0}::{closure#2}>, http::request::Request<hyper::body::incoming::Incoming>> as core::future::future::Future>::poll
+35.23% 0.13% [kernel.kallsyms] [.] x64_sys_call
+33.42% 0.00% wq [.] <axum::routing::route::RouteFuture<!> as core::future::future::Future>::poll
+33.16% 0.39% wq [.] <tower::util::oneshot::Oneshot<tower::util::boxed_clone_sync::BoxCloneSyncService<http::request::Request<axum_core::body::Body>, http::response::Response<axum_core::body::Body>, !>, http::request::Request<axum_core::body::Body>> as core::future::future::Future>::poll
+31.99% 0.26% wq [.] <axum::util::MapIntoResponseFuture<tower::util::map_err::MapErrFuture<axum::routing::route::RouteFuture<!>, <! as core::convert::Into<!>>::into>> as core::future::future::Future>::poll
+31.74% 0.39% wq [.] <futures_util::future::future::map::Map<futures_util::future::try_future::into_future::IntoFuture<axum::routing::route::RouteFuture<!>>, futures_util::fns::MapErrFn<<! as core::convert::Into<!>>::into>> as core::future::future::Future>::poll
+30.18% 0.13% wq [.] <futures_util::future::future::map::Map<axum::routing::route::InfallibleRouteFuture, fn(http::response::Response<axum_core::body::Body>) -> core::result::Result<http::response::Response<axum_core::body::Body>, !>> as core::future::future::Future>::poll
+30.18% 0.00% wq [.] <axum::util::MapIntoResponseFuture<axum::handler::future::IntoServiceFuture<axum::routing::route::InfallibleRouteFuture>> as core::future::future::Future>::poll
+30.05% 0.13% wq [.] <tower::util::oneshot::Oneshot<tower::util::boxed_clone_sync::BoxCloneSyncService<http::request::Request<axum_core::body::Body>, http::response::Response<axum_core::body::Body>, !>, http::request::Request<axum_core::body::Body>> as core::future::future::Future>::poll
+30.05% 0.00% wq [.] <axum::routing::route::InfallibleRouteFuture as core::future::future::Future>::poll
+29.40% 0.00% wq [.] <axum::util::MapIntoResponseFuture<axum::handler::future::IntoServiceFuture<core::pin::Pin<alloc::boxed::Box<dyn core::future::future::Future<Output = http::response::Response<axum_core::body::Body>> + core::marker::Send>>>> as core::future::future::Future>::poll
+29.40% 0.00% wq [.] <futures_util::future::future::map::Map<core::pin::Pin<alloc::boxed::Box<dyn core::future::future::Future<Output = http::response::Response<axum_core::body::Body>> + core::marker::Send>>, fn(http::response::Response<axum_core::body::Body>) -> core::result::Result<http::response::Response<axum_core::body::Body>, !>> as core::future::future::Future>::poll
+28.63% 0.52% wq [.] <weeny_queue::handle as axum::handler::Handler<(axum_core::extract::private::ViaRequest, axum::extract::state::State<weeny_queue::Server>, http::uri::Uri, http::header::map::HeaderMap, bytes::bytes::Bytes), weeny_queue::Server>>::call::{closure#0}
+19.82% 0.52% wq [.] weeny_queue::writer
+19.82% 0.00% wq [.] <std::thread::lifecycle::spawn_unchecked<weeny_queue::main::{closure#0}::{closure#3}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+19.82% 0.00% wq [.] std::sys::backtrace::__rust_begin_short_backtrace::<weeny_queue::main::{closure#0}::{closure#3}, ()>
+14.12% 0.78% wq [.] <weeny_queue::auth::Credentials>::verify
+11.01% 0.13% [kernel.kallsyms] [.] __schedule
+11.01% 0.00% [kernel.kallsyms] [.] schedule
+10.88% 10.88% [kernel.kallsyms] [k] finish_task_switch.isra.0
+10.88% 0.13% wq [.] <weeny_queue::journal::Journal>::run
+10.10% 0.13% wq [.] <hyper::proto::h1::conn::Conn<hyper_util::common::rewind::Rewind<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>>, bytes::bytes::Bytes, hyper::proto::h1::role::Server>>::poll_read_head
+9.97% 0.13% wq [.] <hyper::proto::h1::io::Buffered<hyper_util::common::rewind::Rewind<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>>, hyper::proto::h1::encode::EncodedBuf<bytes::bytes::Bytes>>>::parse::<hyper::proto::h1::role::Server>
+9.07% 0.00% wq [.] <hyper::proto::h1::conn::Conn<hyper_util::common::rewind::Rewind<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>>, bytes::bytes::Bytes, hyper::proto::h1::role::Server>>::poll_flush
+8.94% 0.13% [kernel.kallsyms] [.] __x64_sys_futex
+8.94% 0.13% wq [.] <hyper::proto::h1::io::Buffered<hyper_util::common::rewind::Rewind<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>>, hyper::proto::h1::encode::EncodedBuf<bytes::bytes::Bytes>>>::poll_flush
+8.81% 0.13% [kernel.kallsyms] [.] do_futex
+8.81% 0.13% libc.so.6 [.] syscall
+8.68% 0.00% libc.so.6 [.] writev
+8.68% 0.00% wq [.] <tokio::runtime::io::registration::Registration>::poll_io::<usize, <tokio::io::poll_evented::PollEvented<mio::net::tcp::stream::TcpStream>>::poll_write_vectored::{closure#0}>
+8.42% 0.26% [kernel.kallsyms] [.] __tcp_transmit_skb
+8.42% 0.00% [kernel.kallsyms] [.] __x64_sys_writev
+8.42% 0.00% [kernel.kallsyms] [.] do_writev
+8.29% 0.26% [kernel.kallsyms] [.] vfs_writev
+8.03% 0.00% [kernel.kallsyms] [.] __ip_queue_xmit
+8.03% 0.00% [kernel.kallsyms] [.] ip_queue_xmit
+7.90% 0.00% [kernel.kallsyms] [.] do_iter_readv_writev
+7.90% 0.00% [kernel.kallsyms] [.] ip_local_out
+7.77% 0.13% [kernel.kallsyms] [.] inet_sendmsg
+7.77% 0.00% [kernel.kallsyms] [.] sock_write_iter
+7.64% 0.00% [kernel.kallsyms] [.] tcp_sendmsg
+7.51% 0.52% [kernel.kallsyms] [.] tcp_sendmsg_locked
+7.38% 0.00% [kernel.kallsyms] [.] ip_output
+7.25% 0.00% [kernel.kallsyms] [.] __ip_finish_output
+7.25% 0.00% [kernel.kallsyms] [.] ip_finish_output
+7.12% 0.26% libc.so.6 [.] fdatasync
+7.12% 0.00% io.so [.] fdatasync
+6.99% 0.13% [kernel.kallsyms] [.] neigh_hh_output
+6.99% 0.00% [kernel.kallsyms] [.] ip_finish_output2
+6.87% 0.13% [kernel.kallsyms] [.] __dev_queue_xmit
+6.74% 0.13% [kernel.kallsyms] [.] ext4_sync_file
+6.74% 0.00% [kernel.kallsyms] [.] __x64_sys_fdatasync
+6.74% 0.00% [kernel.kallsyms] [.] do_fsync
+6.48% 2.33% libc.so.6 [.] malloc
+6.48% 0.00% wq [.] <hyper::proto::h1::io::Buffered<hyper_util::common::rewind::Rewind<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>>, hyper::proto::h1::encode::EncodedBuf<bytes::bytes::Bytes>>>::poll_read_from_io
+6.35% 0.13% [kernel.kallsyms] [.] __local_bh_enable_ip
+6.22% 0.26% [kernel.kallsyms] [.] do_softirq.part.0
+6.22% 0.13% wq [.] <hyper_util::common::rewind::Rewind<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>> as hyper::rt::io::Read>::poll_read
+6.22% 0.00% [kernel.kallsyms] [.] __futex_wait
+6.22% 0.00% [kernel.kallsyms] [.] futex_wait
+6.09% 0.26% wq [.] <tokio::net::tcp::stream::TcpStream>::poll_read_priv
+6.09% 0.00% wq [.] <hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream> as hyper::rt::io::Read>::poll_read
+5.96% 0.26% [kernel.kallsyms] [.] handle_softirqs
+5.96% 0.00% [kernel.kallsyms] [.] __do_softirq
+5.83% 0.26% [kernel.kallsyms] [.] net_rx_action
+5.70% 0.13% libc.so.6 [.] recv
+5.57% 1.81% libc.so.6 [.] cfree
+5.57% 0.00% [kernel.kallsyms] [.] __tcp_push_pending_frames
+5.57% 0.00% [kernel.kallsyms] [.] tcp_push
+5.57% 0.00% [kernel.kallsyms] [.] tcp_write_xmit
+5.31% 0.26% [kernel.kallsyms] [.] futex_do_wait
+5.31% 0.13% wq [.] <weeny_queue::journal::Journal>::receive
+5.18% 0.13% [kernel.kallsyms] [.] process_backlog
+5.18% 0.00% [kernel.kallsyms] [.] __napi_poll
+5.05% 0.13% [kernel.kallsyms] [.] br_handle_frame_finish
+5.05% 0.13% [kernel.kallsyms] [.] file_write_and_wait_range
+5.05% 0.00% [kernel.kallsyms] [.] __netif_receive_skb
+5.05% 0.00% [kernel.kallsyms] [.] __netif_receive_skb_core.constprop.0
+5.05% 0.00% [kernel.kallsyms] [.] __netif_receive_skb_one_core
+5.05% 0.00% [kernel.kallsyms] [.] br_handle_frame
+5.05% 0.00% wq [.] <tokio::runtime::scheduler::multi_thread::worker::Context>::park_internal
+4.92% 1.04% libc.so.6 [.] realloc
+4.79% 0.52% wq [.] <weeny_queue::journal::Journal>::single
+4.79% 0.00% [kernel.kallsyms] [.] __x64_sys_recvfrom
+4.79% 0.00% [kernel.kallsyms] [.] br_pass_frame_up
+4.79% 0.00% [kernel.kallsyms] [.] ip_rcv
+4.79% 0.00% [kernel.kallsyms] [.] netif_receive_skb
+4.53% 0.13% [kernel.kallsyms] [k] __sys_recvfrom
+4.27% 0.13% [kernel.kallsyms] [.] sock_recvmsg
+4.15% 4.15% [kernel.kallsyms] [k] _raw_spin_unlock_irqrestore
+4.15% 0.00% [kernel.kallsyms] [.] inet_recvmsg
+4.15% 0.00% [kernel.kallsyms] [.] tcp_recvmsg
+4.15% 0.00% [kernel.kallsyms] [.] tcp_recvmsg_locked
+4.02% 0.91% wq [.] <hyper::proto::h1::role::Server as hyper::proto::h1::Http1Transaction>::parse
+4.02% 0.65% wq [.] alloc::fmt::format::format_inner
+3.89% 0.26% wq [.] <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>
+3.89% 0.00% wq [.] <tokio::runtime::park::CachedParkThread>::block_on::<<tokio::sync::mpsc::bounded::Receiver<weeny_queue::Job>>::recv::{closure#0}>
+3.76% 0.00% [kernel.kallsyms] [.] filemap_writeback
+3.63% 0.13% wq [.] <alloc::raw_vec::RawVecInner>::finish_grow
+3.50% 0.26% wq [.] <tokio::runtime::time::Driver>::park_internal
+3.50% 0.13% [kernel.kallsyms] [.] ext4_do_writepages
+3.50% 0.00% [kernel.kallsyms] [.] do_writepages
+3.50% 0.00% [kernel.kallsyms] [.] ext4_writepages
+3.37% 0.13% libc.so.6 [.] write
+3.37% 0.13% wq [.] <weeny_queue::journal::Journal>::append_pending
+3.37% 0.00% wq [.] <std::thread::lifecycle::spawn_unchecked<<weeny_queue::commit::Committer>::start::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+3.24% 0.13% wq [.] core::fmt::write
+3.24% 0.13% wq [.] std::sys::backtrace::__rust_begin_short_backtrace::<<weeny_queue::commit::Committer>::start::{closure#0}, ()>
+3.24% 0.00% [kernel.kallsyms] [.] tcp_cleanup_rbuf
+3.11% 0.13% [kernel.kallsyms] [.] __tcp_send_ack.part.0
+3.11% 0.13% wq [.] <serde_json::value::Value as core::fmt::Display>::fmt
+3.11% 0.00% [kernel.kallsyms] [.] __tcp_cleanup_rbuf
+3.11% 0.00% [kernel.kallsyms] [.] tcp_send_ack
+2.98% 0.26% wq [.] <weeny_queue::Server>::call::{closure#0}
+2.98% 0.13% wq [.] <tokio::runtime::io::driver::Driver>::turn
+2.85% 0.52% libc.so.6 [.] epoll_wait
+2.72% 0.13% [kernel.kallsyms] [.] ip_local_deliver
+2.72% 0.00% [kernel.kallsyms] [.] __x64_sys_write
+2.72% 0.00% [kernel.kallsyms] [.] ksys_write
+2.59% 0.52% wq [.] <serde_json::value::Value as serde_core::ser::Serialize>::serialize::<&mut serde_json::ser::Serializer<&mut <serde_json::value::Value as core::fmt::Display>::fmt::WriterFormatter>>
+2.59% 0.13% wq [.] <alloc::raw_vec::RawVecInner>::finish_grow
+2.59% 0.00% [kernel.kallsyms] [.] ip_local_deliver_finish
+2.59% 0.00% [kernel.kallsyms] [.] ip_protocol_deliver_rcu
+2.59% 0.00% wq [.] <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>
+2.59% 0.00% wq [.] <alloc::string::String as core::fmt::Write>::write_str
+2.46% 0.13% [kernel.kallsyms] [.] ext4_file_write_iter
+2.46% 0.13% [kernel.kallsyms] [.] vfs_write
+2.46% 0.00% [kernel.kallsyms] [.] futex_wake
+2.46% 0.00% libc.so.6 [.] 0x00007fb4ec7b0b70
+2.46% 0.00% libc.so.6 [.] 0x00007fb4ec7b2125
+2.46% 0.00% wq [.] <axum::routing::Router>::call_with_state
+2.33% 0.13% [kernel.kallsyms] [.] wake_up_q
+2.33% 0.00% [kernel.kallsyms] [.] ext4_buffered_write_iter
+2.33% 0.00% [kernel.kallsyms] [.] tcp_v4_rcv
+2.20% 0.65% wq [.] serde_json::ser::format_escaped_str::<&mut <serde_json::value::Value as core::fmt::Display>::fmt::WriterFormatter, serde_json::ser::CompactFormatter>
+2.20% 0.00% [kernel.kallsyms] [.] __x64_sys_epoll_wait
+2.20% 0.00% [kernel.kallsyms] [.] do_epoll_wait
+2.20% 0.00% [kernel.kallsyms] [.] ep_poll
+2.20% 0.00% [kernel.kallsyms] [.] generic_perform_write
+2.20% 0.00% [kernel.kallsyms] [.] tcp_rcv_established
+2.20% 0.00% [kernel.kallsyms] [.] tcp_v4_do_rcv
+2.20% 0.00% [kernel.kallsyms] [.] try_to_wake_up
+2.20% 0.00% wq [.] <&mut serde_json::ser::Serializer<&mut <serde_json::value::Value as core::fmt::Display>::fmt::WriterFormatter> as serde_core::ser::Serializer>::collect_seq::<&alloc::vec::Vec<serde_json::value::Value>>
+2.07% 0.78% wq [.] weeny_queue::api::prepare_message
+1.94% 0.26% wq [.] <axum::routing::path_router::PathRouter<(), true>>::call_with_state
+1.94% 0.00% [kernel.kallsyms] [.] exit_to_user_mode_loop
+1.94% 0.00% [kernel.kallsyms] [.] schedule_hrtimeout_range
+1.94% 0.00% wq [.] <weeny_queue::commit::Replies>::send
+1.81% 1.30% [kernel.kallsyms] [k] irqentry_exit
+1.81% 0.13% [kernel.kallsyms] [.] schedule_hrtimeout_range_clock
+1.68% 0.39% [kernel.kallsyms] [.] nf_hook_slow
+1.68% 0.00% io.so [.] pread64
+1.55% 1.04% wq [.] <http::header::name::HdrName>::from_bytes::<<&str as http::header::map::as_header_name::Sealed>::find<http::header::value::HeaderValue>::{closure#0}, core::option::Option<(usize, usize)>>
+1.55% 0.13% wq [.] <alloc::string::String as core::fmt::Write>::write_str
+1.55% 0.13% wq [.] serde_json::de::from_trait::<serde_json::read::SliceRead, serde_json::value::Value>
+1.55% 0.00% [kernel.kallsyms] [.] ext4_fc_commit
+1.55% 0.00% [kernel.kallsyms] [.] jbd2_complete_transaction
+1.55% 0.00% libc.so.6 [.] __libc_pread
+1.55% 0.00% wq [.] <http::header::map::HeaderMap>::try_reserve
+1.55% 0.00% wq [.] <weeny_queue::journal::Journal>::record
+1.55% 0.00% wq [.] core::ptr::drop_glue::<http::header::map::HeaderMap>
+1.42% 0.26% wq [.] <alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>>::insert
+1.42% 0.13% wq [.] <serde_json::value::Value as serde_core::de::Deserialize>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::SliceRead>>
+1.42% 0.00% wq [.] core::ptr::drop_glue::<alloc::collections::btree::map::IntoIter<alloc::string::String, serde_json::value::Value>>
+1.30% 1.30% wq [.] sha2::sha256::x86::digest_blocks
+1.30% 0.26% libc.so.6 [.] clock_gettime
+1.30% 0.13% wq [.] <weeny_queue::journal::Index>::apply
+1.30% 0.13% wq [.] core::ptr::drop_glue::<[http::header::map::Bucket<http::header::value::HeaderValue>]>
+1.30% 0.00% [kernel.kallsyms] [.] io_schedule
+1.30% 0.00% [kernel.kallsyms] [.] mpage_map_and_submit_extent
+1.17% 0.13% [kernel.kallsyms] [.] folio_wait_bit_common
+1.17% 0.13% [kernel.kallsyms] [.] sock_def_readable
+1.17% 0.13% wq [.] <<serde_json::value::Value as serde_core::de::Deserialize>::deserialize::ValueVisitor as serde_core::de::Visitor>::visit_map::<serde_json::de::MapAccess<serde_json::read::SliceRead>>
+1.17% 0.13% wq [.] <axum::routing::method_routing::MethodRouter>::call_with_state
+1.17% 0.00% [kernel.kallsyms] [.] __filemap_fdatawait_range
+1.17% 0.00% [kernel.kallsyms] [.] asm_common_interrupt
+1.17% 0.00% [kernel.kallsyms] [.] common_interrupt
+1.17% 0.00% [kernel.kallsyms] [.] ext4_map_blocks
+1.17% 0.00% [kernel.kallsyms] [.] folio_wait_bit
+1.17% 0.00% [kernel.kallsyms] [.] folio_wait_writeback
+1.17% 0.00% [kernel.kallsyms] [.] jbd2_log_wait_commit
+1.17% 0.00% [kernel.kallsyms] [.] mpage_map_one_extent
+1.17% 0.00% [kernel.kallsyms] [.] tcp_data_queue
+1.17% 0.00% [kernel.kallsyms] [.] tcp_data_ready
+1.17% 0.00% wq [.] <std::sync::mpmc::array::Channel<weeny_queue::commit::Work>>::recv
+1.04% 1.04% wq [.] md5::compress::soft::compress
+1.04% 0.39% wq [.] <alloc::collections::btree::map::entry::VacantEntry<alloc::string::String, serde_json::value::Value>>::insert_entry
+1.04% 0.26% libc.so.6 [.] __lll_lock_wait_private
+1.04% 0.13% [kernel.kallsyms] [.] ext4_da_write_begin
+1.04% 0.13% wq [.] <hyper::proto::h1::conn::Conn<hyper_util::common::rewind::Rewind<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>>, bytes::bytes::Bytes, hyper::proto::h1::role::Server>>::poll_read_body
+1.04% 0.13% wq [.] <std::sys::pal::unix::time::Timespec>::now
+1.04% 0.13% wq [.] <tower::util::map_future::MapFuture<axum::util::MapIntoResponse<axum::handler::service::HandlerService<axum::routing::method_routing::MethodRouter<weeny_queue::Server>, (), weeny_queue::Server>>, <tower::util::boxed_clone_sync::BoxCloneSyncService<http::request::Request<axum_core::body::Body>, http::response::Response<axum_core::body::Body>, !>>::new<axum::util::MapIntoResponse<axum::handler::service::HandlerService<axum::routing::method_routing::MethodRouter<weeny_queue::Server>, (), weeny_queue::Server>>>::{closure#0}> as tower::util::boxed_clone_sync::CloneService<http::request::Request<axum_core::body::Body>>>::clone_box
+1.04% 0.00% [kernel.kallsyms] [.] __ext4_mark_inode_dirty
+1.04% 0.00% [kernel.kallsyms] [.] __wake_up_sync_key
+1.04% 0.00% [kernel.kallsyms] [.] ext4_map_create_blocks
+1.04% 0.00% wq [.] <alloc::sync::Arc<serde_json::value::Value>>::drop_slow
+1.04% 0.00% wq [.] <uuid::rng::imp::RngImp as uuid::rng::Rng>::u128
+1.04% 0.00% wq [.] <weeny_queue::auth::Credentials>::verify::{closure#0}
+1.04% 0.00% wq [.] core::ptr::drop_glue::<serde_json::value::Value>
+1.04% 0.00% wq [.] weeny_queue::payload::md5hex
+0.91% 0.91% [kernel.kallsyms] [k] rep_movs_alternative
+0.91% 0.91% [vdso] [.] 0x000000000000099a
+0.91% 0.39% [kernel.kallsyms] [.] futex_wait_setup
+0.91% 0.39% [kernel.kallsyms] [k] trace_syscall_enter
+0.91% 0.13% [kernel.kallsyms] [.] __submit_bio_noacct
+0.91% 0.00% [kernel.kallsyms] [.] __x64_sys_pread64
+0.91% 0.00% [kernel.kallsyms] [.] ext4_da_do_write_end.isra.0
+0.91% 0.00% [kernel.kallsyms] [.] ext4_da_write_end
+0.91% 0.00% [kernel.kallsyms] [.] ext4_io_submit
+0.91% 0.00% [kernel.kallsyms] [.] ipv4_conntrack_in
+0.91% 0.00% [kernel.kallsyms] [.] mpage_prepare_extent_to_map
+0.91% 0.00% [kernel.kallsyms] [.] nf_conntrack_in
+0.91% 0.00% [kernel.kallsyms] [.] submit_bio
+0.91% 0.00% [kernel.kallsyms] [.] submit_bio_noacct
+0.91% 0.00% [kernel.kallsyms] [.] submit_bio_noacct_nocheck
+0.91% 0.00% [kernel.kallsyms] [.] vfs_read
+0.91% 0.00% [vdso] [.] 0x00007fb4eca3e99a
+0.91% 0.00% libc.so.6 [.] getrandom
+0.91% 0.00% libc.so.6 [.] 0x00007fb4ec7b051a
+0.91% 0.00% wq [.] <alloc::vec::Vec<u8> as hex::FromHex>::from_hex::<&str>
+0.91% 0.00% wq [.] <hyper::proto::h1::decode::Decoder>::decode::<hyper::proto::h1::io::Buffered<hyper_util::common::rewind::Rewind<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>>, hyper::proto::h1::encode::EncodedBuf<bytes::bytes::Bytes>>>
+0.91% 0.00% wq [.] <hyper::proto::h1::io::Buffered<hyper_util::common::rewind::Rewind<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>>, hyper::proto::h1::encode::EncodedBuf<bytes::bytes::Bytes>> as hyper::proto::h1::io::MemRead>::read_mem
+0.78% 0.39% [kernel.kallsyms] [k] ext4_bio_write_folio
+0.78% 0.39% wq [.] <axum::routing::method_routing::MethodRouter<weeny_queue::Server> as core::clone::Clone>::clone
+0.78% 0.26% wq [.] bytes::bytes::shared_drop
+0.78% 0.13% [kernel.kallsyms] [.] __skb_datagram_iter
+0.78% 0.13% [kernel.kallsyms] [.] ext4_reserve_inode_write
+0.78% 0.13% [kernel.kallsyms] [.] resolve_normal_ct
+0.78% 0.13% wq [.] <alloc::vec::Vec<u8> as alloc::vec::spec_from_iter::SpecFromIter<u8, core::iter::adapters::GenericShunt<core::iter::adapters::map::Map<core::iter::adapters::enumerate::Enumerate<core::slice::iter::Chunks<u8>>, <alloc::vec::Vec<u8> as hex::FromHex>::from_hex<&str>::{closure#0}>, core::result::Result<!, hex::error::FromHexError>>>>::from_iter
+0.78% 0.00% [kernel.kallsyms] [.] __submit_bio
+0.78% 0.00% [kernel.kallsyms] [.] asm_sysvec_apic_timer_interrupt
+0.78% 0.00% [kernel.kallsyms] [.] ext4_file_read_iter
+0.78% 0.00% [kernel.kallsyms] [.] filemap_read
+0.78% 0.00% [kernel.kallsyms] [.] generic_file_read_iter
+0.78% 0.00% [kernel.kallsyms] [.] skb_copy_datagram_iter
+0.78% 0.00% [kernel.kallsyms] [.] sysvec_apic_timer_interrupt
+0.78% 0.00% wq [.] <&serde_json::value::Value as serde_core::ser::Serialize>::serialize::<serde_json::value::ser::Serializer>
+0.78% 0.00% wq [.] <serde_json::value::ser::Serializer as serde_core::ser::Serializer>::collect_seq::<&alloc::vec::Vec<serde_json::value::Value>>
+0.78% 0.00% wq [.] <tower::util::map_future::MapFuture<axum::util::MapIntoResponse<tower::util::map_err::MapErr<axum_core::extract::default_body_limit::private::DefaultBodyLimitService<axum::routing::route::Route>, <! as core::convert::Into<!>>::into>>, <tower::util::boxed_clone_sync::BoxCloneSyncService<http::request::Request<axum_core::body::Body>, http::response::Response<axum_core::body::Body>, !>>::new<axum::util::MapIntoResponse<tower::util::map_err::MapErr<axum_core::extract::default_body_limit::private::DefaultBodyLimitService<axum::routing::route::Route>, <! as core::convert::Into<!>>::into>>>::{closure#0}> as tower::util::boxed_clone_sync::CloneService<http::request::Request<axum_core::body::Body>>>::clone_box
+0.65% 0.65% [kernel.kallsyms] [k] __nf_conntrack_find_get
+0.65% 0.65% libc.so.6 [.] 0x00000000000a9be3
+0.65% 0.65% libc.so.6 [.] 0x00000000000a9cbd
+0.65% 0.65% libc.so.6 [.] 0x00000000000ab3ed
+0.65% 0.65% wq [.] bytes::bytes_mut::shared_v_clone
+0.65% 0.39% wq [.] <hyper::proto::h1::role::Server as hyper::proto::h1::Http1Transaction>::encode
+0.65% 0.26% wq [.] <alloc::vec::Vec<&str> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<&str, core::str::iter::Split<char>>>::from_iter
+0.65% 0.26% wq [.] <alloc::vec::Vec<http::header::map::Bucket<http::header::value::HeaderValue>> as core::clone::Clone>::clone
+0.65% 0.13% [kernel.kallsyms] [.] __mark_inode_dirty
+0.65% 0.13% [kernel.kallsyms] [.] tcp_stream_alloc_skb
+0.65% 0.13% wq [.] <alloc::collections::btree::map::BTreeMap<&str, &str> as core::iter::traits::collect::FromIterator<(&str, &str)>>::from_iter::<core::iter::adapters::GenericShunt<core::iter::adapters::map::Map<core::str::iter::Split<char>, <weeny_queue::auth::Credentials>::verify::{closure#1}>, core::result::Result<!, weeny_queue::error::Error>>>
+0.65% 0.13% wq [.] <http::header::name::HeaderName>::from_bytes
+0.65% 0.13% wq [.] <serde_json::ser::Compound<&mut <serde_json::value::Value as core::fmt::Display>::fmt::WriterFormatter, serde_json::ser::CompactFormatter> as serde_core::ser::SerializeMap>::serialize_entry::<alloc::string::String, serde_json::value::Value>
+0.65% 0.13% wq [.] <serde_json::value::ser::SerializeMap as serde_core::ser::SerializeMap>::serialize_entry::<alloc::string::String, serde_json::value::Value>
+0.65% 0.13% wq [.] core::ptr::drop_glue::<tower::util::oneshot::State<tower::util::boxed_clone_sync::BoxCloneSyncService<http::request::Request<axum_core::body::Body>, http::response::Response<axum_core::body::Body>, !>, http::request::Request<axum_core::body::Body>>>
+0.65% 0.00% [kernel.kallsyms] [.] ext4_ext_map_blocks
+0.65% 0.00% [kernel.kallsyms] [.] mpage_process_page_bufs
+0.65% 0.00% [kernel.kallsyms] [.] mpage_submit_folio
+0.65% 0.00% [kernel.kallsyms] [.] simple_copy_to_iter
+0.65% 0.00% [kernel.kallsyms] [.] tcp_ack
+0.65% 0.00% libc.so.6 [.] 0x00007fb4ec7aebe3
+0.65% 0.00% libc.so.6 [.] 0x00007fb4ec7aecbd
+0.65% 0.00% libc.so.6 [.] 0x00007fb4ec7b03ed
+0.65% 0.00% wq [.] <std::sync::mpmc::Sender<weeny_queue::commit::Work>>::send
+0.65% 0.00% wq [.] <std::sync::mpmc::array::Channel<weeny_queue::commit::Work>>::send
+0.65% 0.00% wq [.] weeny_queue::api::delivery
+0.65% 0.00% wq [.] weeny_queue::auth::keyed
+0.52% 0.52% [kernel.kallsyms] [k] __pi_memset
+0.52% 0.52% [kernel.kallsyms] [k] perf_syscall_enter
+0.52% 0.52% libc.so.6 [.] 0x00000000001a1640
+0.52% 0.52% wq [.] <tokio::sync::mpsc::list::Tx<weeny_queue::Job>>::push
+0.52% 0.52% wq [.] http::header::name::parse_hdr
+0.52% 0.52% wq [.] httparse::parse_headers_iter_uninit
+0.52% 0.39% wq [.] <alloc::vec::Vec<u64> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<u64, core::iter::adapters::map::Map<core::iter::adapters::take::Take<core::iter::adapters::filter::Filter<core::iter::adapters::take_while::TakeWhile<alloc::collections::btree::set::Iter<(i64, u64)>, <weeny_queue::journal::Journal>::receive::{closure#0}>, <weeny_queue::journal::Journal>::receive::{closure#1}>>, <weeny_queue::journal::Journal>::receive::{closure#2}>>>::from_iter
+0.52% 0.13% [kernel.kallsyms] [.] filemap_add_folio
+0.52% 0.13% [kernel.kallsyms] [.] tcp_v4_early_demux
+0.52% 0.13% wq [.] <weeny_queue::journal::Index>::remove
+0.52% 0.13% wq [.] serde_json::ser::format_escaped_str::<&mut alloc::vec::Vec<u8>, serde_json::ser::CompactFormatter>
+0.52% 0.13% wq [.] tokio::runtime::context::with_scheduler::<(), tokio::runtime::scheduler::multi_thread::worker::with_current<(), <tokio::runtime::scheduler::multi_thread::handle::Handle>::schedule_task::{closure#0}>::{closure#0}>
+0.52% 0.00% [kernel.kallsyms] [.] __filemap_get_folio_mpol
+0.52% 0.00% [kernel.kallsyms] [.] dm_split_and_process_bio
+0.52% 0.00% [kernel.kallsyms] [.] dm_submit_bio
+0.52% 0.00% [kernel.kallsyms] [.] ext4_dirty_inode
+0.52% 0.00% [kernel.kallsyms] [.] ip_rcv_finish_core
+0.52% 0.00% libc.so.6 [.] __libc_calloc
+0.52% 0.00% libc.so.6 [.] 0x00007fb4ec8a6640
+0.52% 0.00% wq [.] <alloc::collections::btree::map::IntoIter<alloc::string::String, serde_json::value::Value>>::dying_next
+0.52% 0.00% wq [.] <axum::handler::service::HandlerService<axum::routing::method_routing::MethodRouter<weeny_queue::Server>, (), weeny_queue::Server> as tower_service::Service<http::request::Request<axum_core::body::Body>>>::call
+0.52% 0.00% wq [.] <digest::core_api::wrapper::CoreWrapper<digest::core_api::ct_variable::CtVariableCoreWrapper<sha2::core_api::Sha256VarCore, typenum::uint::UInt<typenum::uint::UInt<typenum::uint::UInt<typenum::uint::UInt<typenum::uint::UInt<typenum::uint::UInt<typenum::uint::UTerm, typenum::bit::B1>, typenum::bit::B0>, typenum::bit::B0>, typenum::bit::B0>, typenum::bit::B0>, typenum::bit::B0>, sha2::OidSha256>> as digest::digest::Digest>::digest::<alloc::string::String>
+0.52% 0.00% wq [.] <http_body_util::combinators::collect::Collect<axum_core::body::Body> as core::future::future::Future>::poll
+0.52% 0.00% wq [.] <httparse::Request>::parse_with_config_and_uninit_headers
+0.52% 0.00% wq [.] <hyper::proto::h1::conn::Conn<hyper_util::common::rewind::Rewind<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>>, bytes::bytes::Bytes, hyper::proto::h1::role::Server>>::write_head
+0.52% 0.00% wq [.] <serde_json::value::Value as serde_core::ser::Serialize>::serialize::<&mut serde_json::ser::Serializer<&mut alloc::vec::Vec<u8>>>
+0.52% 0.00% wq [.] <tower::util::map_future::MapFuture<axum::util::MapIntoResponse<axum::handler::service::HandlerService<axum::routing::method_routing::MethodRouter<weeny_queue::Server>, (), weeny_queue::Server>>, <tower::util::boxed_clone_sync::BoxCloneSyncService<http::request::Request<axum_core::body::Body>, http::response::Response<axum_core::body::Body>, !>>::new<axum::util::MapIntoResponse<axum::handler::service::HandlerService<axum::routing::method_routing::MethodRouter<weeny_queue::Server>, (), weeny_queue::Server>>>::{closure#0}> as tower_service::Service<http::request::Request<axum_core::body::Body>>>::call
+0.52% 0.00% wq [.] <weeny_queue::journal::Journal>::read
+#
+# (Cannot load tips.txt file, please install perf!)
+#

@@ -1,0 +1,89 @@
+File: queue-bench
+Build ID: e1a6f7945520bbe7441d4f64030a08859f2b46f8
+Type: cpu
+Time: 2026-11-29 08:13:20 GMT
+Duration: 18.61s, Total samples = 12.68s (68.13%)
+Showing nodes accounting for 7.25s, 57.18% of 12.68s total
+Dropped 247 nodes (cum <= 0.06s)
+Showing top 80 nodes out of 182
+      flat  flat%   sum%        cum   cum%
+         0     0%     0%      4.48s 35.33%  sync.(*WaitGroup).Go.func1
+     0.01s 0.079% 0.079%      3.73s 29.42%  runtime.mcall
+     0.02s  0.16%  0.24%      3.68s 29.02%  runtime.park_m
+     3.55s 28.00% 28.23%      3.55s 28.00%  internal/runtime/syscall.Syscall6
+     0.05s  0.39% 28.63%      3.49s 27.52%  runtime.schedule
+     0.09s  0.71% 29.34%      3.20s 25.24%  runtime.findRunnable
+     0.04s  0.32% 29.65%      3.12s 24.61%  github.com/rabbitmq/amqp091-go.(*Channel).send
+     0.01s 0.079% 29.73%      3.08s 24.29%  github.com/rabbitmq/amqp091-go.(*Channel).sendOpen
+     0.06s  0.47% 30.21%      2.96s 23.34%  main.main.func10
+     0.03s  0.24% 30.44%      2.94s 23.19%  github.com/rabbitmq/amqp091-go.(*Connection).reader
+     0.01s 0.079% 30.52%      2.76s 21.77%  internal/poll.ignoringEINTRIO (inline)
+     0.02s  0.16% 30.68%      2.74s 21.61%  syscall.Syscall
+         0     0% 30.68%      2.53s 19.95%  syscall.RawSyscall6
+     0.04s  0.32% 30.99%      2.27s 17.90%  main.main.func5
+     0.01s 0.079% 31.07%      2.13s 16.80%  github.com/rabbitmq/amqp091-go.(*Channel).PublishWithDeferredConfirmWithContext
+         0     0% 31.07%      2.08s 16.40%  github.com/rabbitmq/amqp091-go.(*Channel).PublishWithDeferredConfirm
+     0.03s  0.24% 31.31%      1.90s 14.98%  bufio.(*Writer).Flush
+     0.01s 0.079% 31.39%      1.87s 14.75%  net.(*conn).Write
+     0.02s  0.16% 31.55%      1.86s 14.67%  internal/poll.(*FD).Write
+         0     0% 31.55%      1.86s 14.67%  net.(*netFD).Write
+         0     0% 31.55%      1.82s 14.35%  github.com/rabbitmq/amqp091-go.(*reader).ReadFrame
+         0     0% 31.55%      1.77s 13.96%  syscall.Write (inline)
+         0     0% 31.55%      1.77s 13.96%  syscall.write
+     1.63s 12.85% 44.40%      1.63s 12.85%  runtime.futex
+         0     0% 44.40%      1.52s 11.99%  main.main.func6
+         0     0% 44.40%      1.52s 11.99%  main.main.func9
+     0.01s 0.079% 44.48%      1.44s 11.36%  runtime.systemstack
+         0     0% 44.48%      1.34s 10.57%  github.com/rabbitmq/amqp091-go.(*Channel).Ack
+         0     0% 44.48%      1.34s 10.57%  github.com/rabbitmq/amqp091-go.Delivery.Ack (inline)
+     0.01s 0.079% 44.56%      1.28s 10.09%  github.com/rabbitmq/amqp091-go.(*Connection).send
+     0.03s  0.24% 44.79%      1.28s 10.09%  io.ReadAtLeast
+         0     0% 44.79%      1.28s 10.09%  io.ReadFull (inline)
+         0     0% 44.79%      1.26s  9.94%  github.com/rabbitmq/amqp091-go.(*Channel).sendOpen.func1
+     0.02s  0.16% 44.95%      1.26s  9.94%  github.com/rabbitmq/amqp091-go.(*Connection).endSendUnflushed
+     0.08s  0.63% 45.58%      1.25s  9.86%  bufio.(*Reader).Read
+     0.06s  0.47% 46.06%      1.23s  9.70%  runtime.mallocgc
+     0.01s 0.079% 46.14%      1.22s  9.62%  github.com/rabbitmq/amqp091-go.(*Connection).flush
+     0.15s  1.18% 47.32%      1.21s  9.54%  runtime.netpoll
+     0.02s  0.16% 47.48%      1.12s  8.83%  net.(*conn).Read
+     0.01s 0.079% 47.56%      1.10s  8.68%  net.(*netFD).Read
+     0.02s  0.16% 47.71%      1.09s  8.60%  internal/poll.(*FD).Read
+     0.01s 0.079% 47.79%      1.05s  8.28%  github.com/rabbitmq/amqp091-go.(*writer).WriteFrame
+     0.02s  0.16% 47.95%      1.04s  8.20%  internal/runtime/syscall.EpollWait
+     0.01s 0.079% 48.03%      0.98s  7.73%  syscall.Read (inline)
+         0     0% 48.03%      0.97s  7.65%  syscall.read
+         0     0% 48.03%      0.92s  7.26%  runtime.stopm
+     0.06s  0.47% 48.50%      0.88s  6.94%  runtime.chansend
+         0     0% 48.50%      0.87s  6.86%  runtime.goready (inline)
+     0.03s  0.24% 48.74%      0.87s  6.86%  runtime.ready
+     0.02s  0.16% 48.90%      0.86s  6.78%  runtime.mPark (inline)
+         0     0% 48.90%      0.84s  6.62%  runtime.futexsleep
+     0.04s  0.32% 49.21%      0.84s  6.62%  runtime.notesleep
+     0.01s 0.079% 49.29%      0.84s  6.62%  runtime.wakep
+     0.02s  0.16% 49.45%      0.81s  6.39%  runtime.notewakeup
+         0     0% 49.45%      0.79s  6.23%  runtime.futexwakeup
+     0.01s 0.079% 49.53%      0.74s  5.84%  runtime.selectnbsend
+         0     0% 49.53%      0.73s  5.76%  runtime.startm
+     0.31s  2.44% 51.97%      0.71s  5.60%  runtime.selectgo
+     0.01s 0.079% 52.05%      0.68s  5.36%  github.com/rabbitmq/amqp091-go.(*Connection).demux
+         0     0% 52.05%      0.67s  5.28%  runtime.send
+         0     0% 52.05%      0.66s  5.21%  github.com/rabbitmq/amqp091-go.(*Connection).heartbeater
+     0.02s  0.16% 52.21%      0.65s  5.13%  github.com/rabbitmq/amqp091-go.(*Connection).dispatchN
+         0     0% 52.21%      0.62s  4.89%  runtime.send.goready.func1
+     0.06s  0.47% 52.68%      0.54s  4.26%  runtime.mallocgcSmallScanNoHeader
+     0.01s 0.079% 52.76%      0.52s  4.10%  runtime.newobject
+         0     0% 52.76%      0.45s  3.55%  github.com/rabbitmq/amqp091-go.(*Channel).dispatch
+     0.01s 0.079% 52.84%      0.45s  3.55%  github.com/rabbitmq/amqp091-go.(*Connection).sendUnflushed
+     0.01s 0.079% 52.92%      0.40s  3.15%  fmt.Sprintf
+     0.01s 0.079% 53.00%      0.39s  3.08%  github.com/rabbitmq/amqp091-go.(*reader).parseMethodFrame
+     0.01s 0.079% 53.08%      0.39s  3.08%  runtime.makeslice
+     0.33s  2.60% 55.68%      0.33s  2.60%  runtime.nextFreeFast (inline)
+         0     0% 55.68%      0.32s  2.52%  github.com/rabbitmq/amqp091-go.(*Channel).recvMethod
+         0     0% 55.68%      0.32s  2.52%  github.com/rabbitmq/amqp091-go.(*confirms).Multiple
+     0.02s  0.16% 55.84%      0.31s  2.44%  runtime.(*timers).check
+     0.03s  0.24% 56.07%      0.31s  2.44%  runtime.mallocgcSmallNoscan
+     0.06s  0.47% 56.55%      0.31s  2.44%  runtime.stealWork
+         0     0% 56.55%      0.29s  2.29%  github.com/rabbitmq/amqp091-go.(*deferredConfirmations).ConfirmMultiple
+         0     0% 56.55%      0.29s  2.29%  github.com/rabbitmq/amqp091-go.(*methodFrame).write
+     0.03s  0.24% 56.78%      0.29s  2.29%  github.com/rabbitmq/amqp091-go.(*writer).WriteFrameNoFlush (inline)
+     0.05s  0.39% 57.18%      0.25s  1.97%  main.main

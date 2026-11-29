@@ -2,6 +2,8 @@
 
 Both brokers completed the offered 20,000 durable 1 KiB jobs/s with batches or publish windows of ten, within 0.02% of target. LavinMQ delivered those jobs sooner at p99. With individual sends at an offered 10,000/s, the journal fell behind, completing 3,639 jobs/s including drain time on the final runner. LavinMQ completed 10,000/s. The upstream AMQP streaming test reached one million deliveries/s. The journal's signed SQS interface is much slower in that scenario.
 
+The [follow-up CPU, storage and worker profiles](../profile/README.md) measure where time accumulates on the individual-message path.
+
 ## Durable 1 KiB jobs
 
 | Client pattern | Offered jobs/s | Weeny completed/s | LavinMQ completed/s | Weeny p99 delivery, ms | LavinMQ p99 delivery, ms |

@@ -1,0 +1,40 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 434 of event 'cpu-clock'
+# Event count (approx.): 4474226652
+#
+# Overhead Shared Object Symbol IPC [IPC Coverage]
+#
+13.82% [kernel.kallsyms] [k] finish_task_switch.isra.0
+10.14% [kernel.kallsyms] [k] _raw_spin_unlock_irq
+3.00% [kernel.kallsyms] [k] _raw_spin_unlock_irqrestore
+2.76% lavinmq [.] *Channel(UInt64)+@Channel(T)#receive?:(UInt64 | Nil)
+2.53% [kernel.kallsyms] [k] do_syscall_64
+2.07% [kernel.kallsyms] [k] smp_call_function_many_cond
+1.38% lavinmq [.] *LavinMQ::AMQP::Consumer+@LavinMQ::AMQP::Consumer#deliver_loop:(Bool | Nil)
+1.38% lavinmq [.] GC_malloc_kind
+1.15% lavinmq [.] *LavinMQ::AMQP::Client#process_frame<AMQ::Protocol::Frame+>:Nil
+1.15% libc.so.6 [.] epoll_wait
+0.92% [kernel.kallsyms] [k] __netif_receive_skb_core.constprop.0
+0.92% [kernel.kallsyms] [k] perf_syscall_enter
+0.92% lavinmq [.] *Sync::Mutex#unlock:Nil
+0.69% [kernel.kallsyms] [k] __fget_files
+0.69% [kernel.kallsyms] [k] __tcp_transmit_skb
+0.69% [kernel.kallsyms] [k] do_user_addr_fault
+0.69% [kernel.kallsyms] [k] fput
+0.69% [kernel.kallsyms] [k] kmem_cache_alloc_node_noprof
+0.69% [kernel.kallsyms] [k] tcp_sendmsg_locked
+0.69% lavinmq [.] *Fiber::swapcontext<Pointer(Fiber::Context), Pointer(Fiber::Context)>:Nil
+0.69% lavinmq [.] *IO::BufferPool#thread_cache:IO::BufferPool::Cache
+0.69% lavinmq [.] ~procProc(Nil)@/usr/share/crystal/src/fiber/execution_context/parallel/scheduler.cr:44
+0.69% lavinmq [.] ~procProc(Nil)@src/lavinmq/persister.cr:115
+0.69% libc.so.6 [.] __sched_yield
+0.69% libc.so.6 [.] msync
+0.69% libc.so.6 [.] pthread_mutex_unlock
+0.69% libc.so.6 [.] 0x00000000000986e1
+#
+# (Cannot load tips.txt file, please install perf!)
+#
