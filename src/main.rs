@@ -87,8 +87,7 @@ struct Job {
     queued: Option<std::time::Instant>,
     op: String,
     p: Arc<Value>,
-    work: api::Work,
-    reply: oneshot::Sender<error::Result<(Value, api::Work)>>,
+    reply: oneshot::Sender<error::Result<Value>>,
 }
 /// Only wake consumers of the queue whose durable state just changed.
 #[derive(Default, Clone)]
@@ -196,17 +195,15 @@ impl Server {
         let (reply, rx) = oneshot::channel();
         self.tx
             .send(Job {
-                work: api::Work::prepare(op, &p),
                 #[cfg(feature = "bench-trace")]
                 queued: Some(std::time::Instant::now()),
                 op: op.into(),
-                p: p.clone(),
+                p,
                 reply,
             })
             .await
             .map_err(Error::internal)?;
-        let (v, work) = rx.await.map_err(Error::internal)??;
-        work.finish(&p, v)
+        rx.await.map_err(Error::internal)?
     }
 }
 fn now() -> i64 {
@@ -225,11 +222,11 @@ fn execute_batch(
     batch: &mut Vec<Job>,
     wake: &Waiters,
     results: &mut Vec<error::Result<Value>>,
-    mut run: impl FnMut(&mut Job) -> error::Result<Value>,
+    mut run: impl FnMut(&Job) -> error::Result<Value>,
 ) -> error::Result<()> {
     let mut i = 0;
     while i < batch.len() {
-        let j = &mut batch[i];
+        let j = &batch[i];
         #[cfg(feature = "bench-trace")]
         if let Some(t) = j.queued {
             stages::DISPATCH_WAIT.observe(t);
@@ -277,8 +274,7 @@ fn writer(mut db: Engine, ctx: api::Context, mut rx: mpsc::Receiver<Job>, wake: 
                     let mut tx = db.conn.transaction()?;
                     execute_batch(&mut batch, &wake, &mut results, |j| {
                         let sp = tx.savepoint()?;
-                        let answer =
-                            ctx.execute(&sp, &mut db.segments, &j.op, &j.p, now(), &mut j.work);
+                        let answer = ctx.run(&sp, &mut db.segments, &j.op, &j.p, now());
                         if answer.is_ok() {
                             sp.commit()?;
                         } else {
@@ -293,7 +289,7 @@ fn writer(mut db: Engine, ctx: api::Context, mut rx: mpsc::Receiver<Job>, wake: 
                 }
                 Engine::Journal(db) => {
                     let result = execute_batch(&mut batch, &wake, &mut results, |j| {
-                        db.execute(&ctx, &j.op, &j.p, now(), &mut j.work)
+                        db.run(&ctx, &j.op, &j.p, now())
                     })
                     .and_then(|()| {
                         sync_file = db.append_pending()?;
@@ -394,7 +390,6 @@ async fn handle(State(state): State<Server>, uri: Uri, h: HeaderMap, body: Bytes
             let slot = wake.park(Job {
                 #[cfg(feature = "bench-trace")]
                 queued: None,
-                work: Default::default(),
                 op: op.to_owned(),
                 p: p.clone(),
                 reply,
@@ -414,8 +409,7 @@ async fn handle(State(state): State<Server>, uri: Uri, h: HeaderMap, body: Bytes
                     direct.await
                 }
             };
-            let (v, work) = response.map_err(Error::internal)??;
-            let mut value = work.finish(&p, v)?;
+            let mut value = response.map_err(Error::internal)??;
             if value.get("_wait").is_none() {
                 value
                     .as_object_mut()
@@ -510,7 +504,6 @@ async fn main() -> Result<()> {
                 .send(Job {
                     #[cfg(feature = "bench-trace")]
                     queued: None,
-                    work: Default::default(),
                     op: "_maintenance".into(),
                     p: Arc::new(Value::Null),
                     reply,

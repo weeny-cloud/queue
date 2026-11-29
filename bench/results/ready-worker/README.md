@@ -1,5 +1,7 @@
 # Individual publishers and a batching Go worker
 
+**PR #6 uses the original broker and the Go worker.** The “New” broker in the historical measurements below was an experiment that moved payload preparation outside the writer. The PR now retains the original writer.
+
 With 96 concurrent individual publishers and a budget of 160 worker jobs, the new broker completed **9,998.41–9,998.91 jobs/s** against an offer of 10,000/s. Five seconds of warmup preceded each 60-second trial. All 600,000 measured jobs per trial reached confirmed deletion. The last delete came **6.55–9.55 ms** after the minute ended. Delivery p99 was **125.0–184.0 ms**. These are one-minute results for short jobs on a two-CPU broker. The original broker with the new worker also reached **9,999.14/s** with 28.0 ms delivery p99 in one run at the same settings.
 
 | Broker | Publishers | Worker and max jobs in flight | Completed jobs/s | Drain after the minute |
@@ -24,7 +26,7 @@ At the same 320-job limit and 32 individual publishers, the new worker completed
 
 The 32-job limit gave a different result. Batching brought broker CPU from 243–247 down to 181–183 µs/job, but completed throughput also fell slightly, from **5,011–5,069 to 4,952–4,985/s** on the new broker. Each worker lane holds up to ten slots, including pending receives and deletes. Four lanes can save requests while leaving enough jobs behind to extend the drain. These results support a wider in-flight budget for short handlers under sustained load.
 
-The SmoothMQ-inspired change showed no consistent speedup. With 32 individual consumers the original broker completed **5,125–5,158/s**. With the Go worker and 32 slots it completed **4,929–4,948/s**, close to the new broker. With 320 slots the old broker reached **8,027/s** in a single additional run, above both runs of the new broker. The two changes are separate commits so the worker can be used with either broker.
+The SmoothMQ-inspired change showed no consistent speedup. With 32 individual consumers the original broker completed **5,125–5,158/s**. With the Go worker and 32 slots it completed **4,929–4,948/s**, close to the new broker. With 320 slots the old broker reached **8,027/s** in a single additional run, above both runs of the new broker. The branch keeps the worker and restores the original broker implementation.
 
 ## Isolated jobs and larger payloads
 

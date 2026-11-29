@@ -17,7 +17,7 @@ impl Replies {
             if let Ok(v) = &answer {
                 wake.committed(&job, v);
             }
-            let _ = job.reply.send(answer.map(|v| (v, job.work)));
+            let _ = job.reply.send(answer);
         }
     }
 }

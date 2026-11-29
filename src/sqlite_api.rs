@@ -1,5 +1,7 @@
 use crate::{
-    api::{Context, Delivery, Work, attr, batch_entries, defaults, number, queue_name, text},
+    api::{
+        Context, attr, batch_entries, defaults, delivery, number, prepare_message, queue_name, text,
+    },
     db::queue,
     error::{Error, Result},
     segments::Segments,
@@ -19,7 +21,6 @@ struct StoredMessage {
 }
 
 impl Context {
-    #[cfg(test)]
     pub fn run(
         &self,
         c: &Connection,
@@ -27,19 +28,6 @@ impl Context {
         op: &str,
         p: &Value,
         now: i64,
-    ) -> Result<Value> {
-        let mut work = Work::prepare(op, p);
-        let response = self.execute(c, s, op, p, now, &mut work)?;
-        work.finish(p, response)
-    }
-    pub fn execute(
-        &self,
-        c: &Connection,
-        s: &mut Option<Segments>,
-        op: &str,
-        p: &Value,
-        now: i64,
-        work: &mut Work,
     ) -> Result<Value> {
         if op == "ListQueues" {
             let prefix = p["QueueNamePrefix"].as_str().unwrap_or("");
@@ -124,16 +112,16 @@ impl Context {
                 }
                 Ok(json!({"Attributes":a}))
             }
-            "ReceiveMessage" => Self::receive(c, s, p, q, &a, now, work),
+            "ReceiveMessage" => self.receive(c, s, p, q, &a, now),
             "SendMessage" | "DeleteMessage" | "ChangeMessageVisibility" => {
-                single(c, s, op, p, (q, &a), now, work)
+                single(c, s, op, p, q, &a, now)
             }
             "SendMessageBatch" | "DeleteMessageBatch" | "ChangeMessageVisibilityBatch" => {
                 let entries = batch_entries(op, p)?;
                 let mut ok = vec![];
                 let mut failed = vec![];
                 for e in entries {
-                    match single(c, s, op.trim_end_matches("Batch"), e, (q, &a), now, work) {
+                    match single(c, s, op.trim_end_matches("Batch"), e, q, &a, now) {
                         Ok(mut entry) => {
                             entry["Id"] = e["Id"].clone();
                             ok.push(entry);
@@ -153,13 +141,13 @@ impl Context {
         }
     }
     fn receive(
+        &self,
         c: &Connection,
         s: &Option<Segments>,
         p: &Value,
         q: i64,
         a: &Value,
         now: i64,
-        work: &mut Work,
     ) -> Result<Value> {
         let limit = number(
             p.get("MaxNumberOfMessages"),
@@ -187,6 +175,7 @@ impl Context {
             .map(serde_json::from_str::<Value>)
             .transpose()
             .map_err(Error::internal)?;
+        let mut out = vec![];
         let ids=c.prepare_cached("SELECT seq FROM messages WHERE q=?1 AND ready<=?2 AND expires>?2 ORDER BY ready,seq LIMIT ?3")?.query_map(params![q,now,limit],|r|r.get::<_,i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
         let mut moved = false;
         for seq in ids {
@@ -223,20 +212,12 @@ impl Context {
             let payload = serde_json::from_slice(&bytes).map_err(Error::internal)?;
             let receipt = Uuid::new_v4().to_string();
             c.prepare_cached("UPDATE messages SET receipt=?,ready=?,deliveries=deliveries+1,first_received=coalesce(first_received,?) WHERE seq=?")?.execute(params![receipt,now+vis*1000,now,seq])?;
-            work.deliveries.push(Delivery {
-                payload,
-                id,
-                receipt,
-                sent,
-                count: n + 1,
-                first: first.unwrap_or(now),
-            });
+            let msg = delivery(p, payload, &id, &receipt, sent, n + 1, first.unwrap_or(now))?;
+            out.push(msg)
         }
-        let empty = work.deliveries.is_empty();
+        let empty = out.is_empty();
         let mut response = json!({});
-        if empty {
-            response["Messages"] = Value::Array(Vec::new());
-        }
+        response["Messages"] = Value::Array(out);
         if empty && wait > 0 {
             let next: Option<i64> = c.query_row(
                 "SELECT min(ready) FROM messages WHERE q=? AND expires>?",
@@ -262,14 +243,14 @@ fn single(
     s: &mut Option<Segments>,
     op: &str,
     p: &Value,
-    (q, a): (i64, &Value),
+    q: i64,
+    a: &Value,
     now: i64,
-    work: &mut Work,
 ) -> Result<Value> {
     if op == "SendMessage" {
-        let (payload, delay) = work.take_send(p, a)?;
+        let (payload, ad, delay) = prepare_message(p, a)?;
         let digest = &payload.digest;
-        let data = payload.bytes;
+        let data = serde_json::to_vec(&payload).map_err(Error::internal)?;
         let id = Uuid::new_v4().to_string();
         let ready = now + 1000 * delay;
         let expires = now + 1000 * attr(a, "MessageRetentionPeriod");
@@ -286,7 +267,7 @@ fn single(
                 .execute(params![c.last_insert_rowid(), data])?;
         }
         let mut out = json!({"MessageId":id,"MD5OfMessageBody":digest});
-        if let Some(ad) = payload.attribute_digest {
+        if let Some(ad) = ad {
             out["MD5OfMessageAttributes"] = json!(ad)
         }
         return Ok(out);

@@ -136,7 +136,7 @@ def stop_perf(proc, pid, folder):
                                stdout=output, stderr=subprocess.STDOUT, check=True)
 
 
-def run(mode, case, rep, *, variant=None, seconds=5, concurrency=None, size=1024):
+def run(mode, case, rep, *, variant=None, seconds=5, concurrency=None, size=1024, client_args=()):
     label, rate, batch, clients, servers = case
     traced = label == "trace"
     folder = OUT / f"{variant or mode}-{label}-{rep}"
@@ -196,7 +196,7 @@ def run(mode, case, rep, *, variant=None, seconds=5, concurrency=None, size=1024
                 extra.append("-individual-deletes")
         with (folder/"client.log").open("w") as log:
             subprocess.run(["/usr/bin/time","-f","%U %S","-o",folder/"client-cpu.txt",*bench,"-rate",str(rate),
-                            "-batch-size",str(batch),*extra,"-warmup","1","-seconds",str(seconds),"-output",folder/"samples.csv",
+                            "-batch-size",str(batch),*extra,*client_args,"-warmup","1","-seconds",str(seconds),"-output",folder/"samples.csv",
                             *(["-cpu-profile",folder/"client.pprof"] if traced else [])],
                            env=env, check=True, stdout=log, stderr=subprocess.STDOUT)
         b = snapshot(pid)
