@@ -30,12 +30,31 @@ fn call(db: &mut Db, op: &str, p: Value, t: i64) -> Value {
 }
 #[test]
 fn retains_data_directory_exclusivity_and_engine_format() {
+    // A concurrent crash test can fork while this process holds writer.lock.
+    // Run the immediate-close/reopen assertion in a process that never forks.
+    if std::env::var_os("WQ_TEST_LOCK_CHILD").is_none() {
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "storage_tests::retains_data_directory_exclusivity_and_engine_format",
+            ])
+            .env("WQ_TEST_LOCK_CHILD", "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
     let dir = Fixture::new();
     let db = Db::open(&dir.0, false).unwrap();
-    assert!(Db::open(&dir.0, false).is_err());
+    let busy = Db::open(&dir.0, false).err().expect("second writer opened");
+    assert_eq!(busy.message, "Data directory already in use");
     drop(db);
-    assert!(Db::open(&dir.0, true).is_err());
-    assert!(Db::open(&dir.0, false).is_ok());
+    let format = Db::open(&dir.0, true).err().expect("wrong engine opened");
+    assert_eq!(
+        format.message,
+        "Unsupported data format or different storage engine"
+    );
+    Db::open(&dir.0, false).unwrap();
 }
 #[test]
 fn retention_change_and_batch_size_are_enforced() {
