@@ -15,7 +15,7 @@ impl Replies {
     pub fn send(self, wake: &Waiters) {
         for (job, answer) in self.0.into_iter().zip(self.1) {
             if let Ok(v) = &answer {
-                wake.committed(&job, v);
+                wake.committed(&job.op, &job.p, v);
             }
             let _ = job.reply.send(answer);
         }

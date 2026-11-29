@@ -13,7 +13,7 @@ fn keyed(key: &[u8], value: &str) -> Hmac256 {
 }
 fn denied() -> Error {
     Error {
-        code: "SignatureDoesNotMatch",
+        code: "SignatureDoesNotMatch".into(),
         message: "Invalid or expired SigV4 request".into(),
         status: 403,
     }

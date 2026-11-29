@@ -3,7 +3,7 @@ name = "weeny-queue"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "Durable SQS-compatible single-node work queue"
+description = "Durable SQS-compatible work queue"
 
 [dependencies]
 anyhow = "1"
@@ -24,6 +24,8 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync",
 uuid = { version = "1", features = ["v4"] }
 crc32fast = "1"
 fs2 = "0.4"
+openraft = { version = "0.9.25", features = ["serde", "storage-v2"], optional = true }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"], optional = true }
 
 [profile.release]
 lto = "thin"
@@ -35,3 +37,4 @@ default = ["sqlite"]
 sqlite = ["dep:rusqlite"]
 bench-segments = ["sqlite"]
 bench-trace = []
+cluster = ["dep:openraft", "dep:reqwest", "dep:rusqlite", "tokio/fs", "tokio/io-util"]

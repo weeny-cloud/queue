@@ -67,6 +67,25 @@ impl Context {
     }
 }
 
+pub(crate) fn is_fifo(attrs: &Value) -> bool {
+    attrs["FifoQueue"] == "true"
+}
+
+pub(crate) fn fifo_token<'a>(p: &'a Value, key: &str) -> Result<&'a str> {
+    let token = text(p, key)?;
+    if token.is_empty() || token.len() > 128 || !token.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(Error::invalid(format!("Invalid {key}")));
+    }
+    Ok(token)
+}
+
+pub(crate) fn wants_attribute(p: &Value, name: &str) -> bool {
+    p.get("MessageSystemAttributeNames")
+        .or_else(|| p.get("AttributeNames"))
+        .and_then(Value::as_array)
+        .is_some_and(|attrs| attrs.iter().any(|v| v == "All" || v == name))
+}
+
 pub(crate) fn attr(a: &Value, k: &str) -> i64 {
     a[k].as_str().and_then(|s| s.parse().ok()).unwrap_or(0)
 }
@@ -96,13 +115,14 @@ pub(crate) fn queue_name<'a>(op: &str, p: &'a Value) -> Result<&'a str> {
         "CreateQueue" | "GetQueueUrl" => text(p, "QueueName")?,
         _ => text(p, "QueueUrl")?.rsplit('/').next().unwrap_or(""),
     };
-    if name.is_empty()
+    let stem = name.strip_suffix(".fifo").unwrap_or(name);
+    if stem.is_empty()
         || name.len() > 80
-        || !name
+        || !stem
             .bytes()
             .all(|x| x.is_ascii_alphanumeric() || x == b'-' || x == b'_')
     {
-        return Err(Error::invalid("Expected a Standard queue name"));
+        return Err(Error::invalid("Invalid queue name"));
     }
     Ok(name)
 }
@@ -155,18 +175,19 @@ pub(crate) fn prepare_message<'a>(
     p: &'a Value,
     a: &Value,
 ) -> Result<(PayloadRef<'a>, Option<String>, i64)> {
-    if [
-        "MessageGroupId",
-        "MessageDeduplicationId",
-        "MessageSystemAttributes",
-    ]
-    .iter()
-    .any(|key| p.get(key).is_some())
+    if p.get("MessageSystemAttributes").is_some()
+        || (!is_fifo(a)
+            && ["MessageGroupId", "MessageDeduplicationId"]
+                .iter()
+                .any(|key| p.get(key).is_some()))
     {
         return Err(Error::bad(
             "UnsupportedOperation",
-            "FIFO, fair-queue group IDs and system attributes are unsupported",
+            "Fair-queue group IDs and message system attributes are unsupported",
         ));
+    }
+    if is_fifo(a) && p.get("DelaySeconds").is_some() {
+        return Err(Error::invalid("FIFO queues use the queue-level delay"));
     }
     let body = text(p, "MessageBody")?;
     if body.is_empty()

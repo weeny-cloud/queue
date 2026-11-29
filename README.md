@@ -1,6 +1,6 @@
 # Weeny Queue
 
-A single-node work queue for Linux. Send a job with an existing SQS client, give a worker a time-limited lease, and delete it when the work is done. Queue state lives in one local data directory. The server and benchmark code are MIT licensed.
+A durable work queue for Linux with an SQS-compatible endpoint. Send a job with an existing SQS client, give a worker a time-limited lease, and delete it when the work is done. Run it on one machine or build the optional three-node journal cluster. The server and benchmark code are MIT licensed.
 
 At 1,000 individual 1 KiB jobs/s on the measured Linux host, SQLite used **9.3 MiB** of end-of-run cgroup memory, with **2.75 ms p99** from scheduled send to confirmation and **2.73 ms p99** to delivery. LavinMQ delivered at **1.23 ms p99** on the same host. Under a 1 GiB limit, Weeny filled one million jobs in 103 seconds and drained them in 132 seconds. [Full benchmark, raw measurements and recovery results](bench/results/README.md).
 
@@ -13,7 +13,22 @@ cargo build --release --locked --no-default-features
 ./target/release/weeny-queue serve --data-dir ./journal-data
 ```
 
-The regular build can also select it with `serve --journal --data-dir ./journal-data`. Use a fresh directory. Each format has its own recovery implementation. The public alpha-1 downloads use SQLite. The journal currently keeps one scheduling entry per live job in RAM and reads the bodies from disk. Space reclamation rewrites the live set and can pause requests on large queues. In three ten-second runs at an offered 20,000 jobs/s with batches of ten, the journal completed 19,997 jobs/s with 2.94 ms p99 delivery. LavinMQ completed 19,998 with 1.92 ms p99. The [individual-message results, native AMQP comparison and crash tests](bench/results/journal/README.md) show where the gap widens.
+The regular build can also select it with `serve --journal --data-dir ./journal-data`. Use a fresh directory. Each format has its own recovery implementation. The public alpha.1 downloads use SQLite. The current journal reads existing journal directories. Keep a backup before opening an old directory with a new build because newer journal records require the newer binary. The journal currently keeps one scheduling entry per live job in RAM and reads the bodies from disk. Space reclamation rewrites the live set and can pause requests on large queues. In three ten-second runs at an offered 20,000 jobs/s with batches of ten, the journal completed 19,997 jobs/s with 2.94 ms p99 delivery. LavinMQ completed 19,998 with 1.92 ms p99. The [individual-message results, native AMQP comparison and crash tests](bench/results/journal/README.md) show where the gap widens.
+
+### FIFO, replay and failover
+
+| Capability | Standalone SQLite | Standalone journal | Three-node journal |
+| --- | --- | --- | --- |
+| SQS Standard queues and local dead-letter routing | Yes | Yes | Yes |
+| SQS FIFO message groups and deduplication | — | Yes | Yes |
+| Dead-letter replay, progress and cancellation | — | Yes | Yes |
+| Durable failover after losing one member | — | — | Yes |
+
+On the journal, create a FIFO queue with a `.fifo` name and `FifoQueue=true`. Send a `MessageGroupId` plus a `MessageDeduplicationId`, or enable `ContentBasedDeduplication`. Jobs are ordered within each group and groups can run concurrently. A receive can return a batch from one group. Deletes and visibility changes release the group when its outstanding leases clear. Send deduplication and receive-attempt state survive restart for the five-minute retry window.
+
+Use `StartMessageMoveTask` with the DLQ's `SourceArn` to replay jobs to their original queues. Pass `DestinationArn` to replay to a specific local queue of the same type. `ListMessageMoveTasks` shows durable progress, and `CancelMessageMoveTask` stops the remainder of a task. The task covers the jobs already in the DLQ when it starts. It works in enqueue order and waits for source leases to clear before moving those jobs. Use an explicit destination for older DLQ records whose original queue was not saved.
+
+The cluster requires a build with `--features cluster` and retains the SQS endpoint. [Three-node setup and failure semantics](docs/clustering.md)
 
 ## Run a worker against it
 
@@ -75,7 +90,7 @@ The endpoint speaks the AWS JSON 1.0 SQS protocol. The checks exercise the AWS C
 | ChangeMessageVisibility, ChangeMessageVisibilityBatch | Extend a current lease or make the job immediately eligible again. |
 | RedrivePolicy | Move repeatedly received jobs to a local dead-letter queue on a subsequent receive. |
 
-This is an SQS Standard subset. AWS IAM policies, encryption via AWS KMS, FIFO queues, fair-queue scheduling, tags, cross-account access, queue redrive jobs, streaming, and clustering are outside the first release. The single-host model differs from SQS's multi-AZ acknowledgement. See [Amazon's delivery semantics](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/standard-queues.html).
+This is an SQS subset. AWS IAM policies, AWS KMS, fair-queue scheduling, tags, cross-account access and streaming are outside its current scope. See [Amazon’s delivery semantics](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/standard-queues.html).
 
 ## Reproduce the experiments
 
