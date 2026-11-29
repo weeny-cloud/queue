@@ -136,7 +136,25 @@ pub(crate) fn batch_entries<'a>(op: &str, p: &'a Value) -> Result<&'a Vec<Value>
     Ok(entries)
 }
 
-pub(crate) fn prepare_message(p: &Value, a: &Value) -> Result<(Value, Option<String>, i64)> {
+// Preserve the stored JSON field names and order used by both engines.
+#[derive(serde::Serialize)]
+pub(crate) struct PayloadRef<'a> {
+    attrs: &'a Value,
+    body: &'a str,
+    pub digest: String,
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct StoredPayload {
+    attrs: Option<serde_json::Map<String, Value>>,
+    body: String,
+    digest: String,
+}
+
+pub(crate) fn prepare_message<'a>(
+    p: &'a Value,
+    a: &Value,
+) -> Result<(PayloadRef<'a>, Option<String>, i64)> {
     if [
         "MessageGroupId",
         "MessageDeduplicationId",
@@ -174,7 +192,11 @@ pub(crate) fn prepare_message(p: &Value, a: &Value) -> Result<(Value, Option<Str
         "DelaySeconds",
     )?;
     Ok((
-        json!({"body":body,"digest":digest,"attrs":attrs}),
+        PayloadRef {
+            body,
+            digest,
+            attrs,
+        },
         ad,
         delay,
     ))
@@ -182,26 +204,28 @@ pub(crate) fn prepare_message(p: &Value, a: &Value) -> Result<(Value, Option<Str
 
 pub(crate) fn delivery(
     p: &Value,
-    payload: &Value,
+    payload: StoredPayload,
     id: &str,
     receipt: &str,
     sent: i64,
     count: i64,
     first: i64,
 ) -> Result<Value> {
-    let mut msg = json!({"MessageId":id,"ReceiptHandle":receipt,"Body":payload["body"],"MD5OfBody":payload["digest"]});
+    let mut msg = json!({"MessageId":id,"ReceiptHandle":receipt});
+    msg["Body"] = Value::String(payload.body);
+    msg["MD5OfBody"] = Value::String(payload.digest);
     let attr_names = p["MessageAttributeNames"]
         .as_array()
-        .cloned()
+        .map(Vec::as_slice)
         .unwrap_or_default();
-    if let Some(mut attrs) = payload["attrs"].as_object().cloned() {
+    if let Some(mut attrs) = payload.attrs {
         attrs.retain(|k, _| {
             attr_names.iter().filter_map(Value::as_str).any(|n| {
                 n == "All"
                     || n == ".*"
                     || n == k
-                    || n.strip_suffix(".*")
-                        .is_some_and(|pre| k.starts_with(&format!("{pre}.")))
+                    || n.strip_suffix('*')
+                        .is_some_and(|pre| pre.ends_with('.') && k.starts_with(pre))
             })
         });
         if !attrs.is_empty() {
