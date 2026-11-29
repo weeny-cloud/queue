@@ -213,7 +213,7 @@ def run(mode, case, rep):
                      network_bytes_job=(b["net_tx"]+b["net_rx"]-a["net_tx"]-a["net_rx"])/attempts)
         save(folder/"resources.json",dict(before=a,after=b,hz=os.sysconf("SC_CLK_TCK")))
         save(folder/"result.json",stats)
-        print(mode,label,rep,round(stats["completed_s"]),flush=True)
+        print(json.dumps(stats, separators=(",",":")),flush=True)
     finally:
         if perf is not None and perf.poll() is None:
             perf.send_signal(signal.SIGINT)
