@@ -15,6 +15,29 @@ def main():
         binaries=command("sha256sum", BIN / "candidate", BIN / "queue-bench"),
         images={k: command("docker", "inspect", "-f", "{{.Id}}", v) for k, v in IMAGE.items()},
     ))
+    if sys.argv[2:] == ["phases"]:
+        # Use one full physical core per role even when SMT siblings have
+        # nonconsecutive CPU numbers on the runner.
+        topology = command("lscpu", "-p=CPU,CORE,SOCKET")
+        cores = {}
+        for row in topology.splitlines():
+            if not row.startswith("#"):
+                cpu, core, socket = map(int, row.split(","))
+                if cpu in CPUS:
+                    cores.setdefault((socket, core), []).append(cpu)
+        pairs = [cpus[:2] for cpus in cores.values() if len(cpus) >= 2]
+        if len(pairs) < 2:
+            raise RuntimeError("The phase experiment requires two cores with SMT")
+        CPUS[:] = pairs[0] + pairs[1]
+        cases = [("phased", 40000, 6, ["-separate-phases"]),
+                 ("combined", 20000, 12, [])]
+        for rep in (1, 2):
+            for label, rate, seconds, args in cases:
+                run("journal", (label, rate, 1, 2, 2), rep, seconds=seconds,
+                    concurrency=96, variant="candidate",
+                    client_args=["-ready-worker", "-consumers", "160", *args])
+            cases.reverse()
+        return
     if sys.argv[2:] == ["worker-probe"]:
         # First two use the same SQS broker, 12 publishers of eight and 16
         # polling lanes. The cohort client has an immediate no-op handler.
