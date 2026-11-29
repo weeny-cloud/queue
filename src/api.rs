@@ -344,6 +344,19 @@ mod payload_tests {
     use super::*;
 
     #[test]
+    fn prepared_entries_use_current_queue_settings_and_keep_error_positions() {
+        let request = json!({"Entries":[{"MessageBody":"too long"},{},{"MessageBody":"ok"}]});
+        let mut work = Work::prepare("SendMessageBatch", &request);
+        let current = json!({"MaximumMessageSize":"5","DelaySeconds":"7"});
+        let entries = request["Entries"].as_array().unwrap();
+        assert!(work.take_send(&entries[0], &current).is_err());
+        assert!(work.take_send(&entries[1], &current).is_err());
+        let (payload, delay) = work.take_send(&entries[2], &current).unwrap();
+        assert_eq!(payload.digest, md5hex(b"ok"));
+        assert_eq!(delay, 7);
+    }
+
+    #[test]
     fn stored_messages_round_trip_with_the_existing_layout_and_filtered_checksums() {
         let body = "hello 🌍\n";
         let digest = md5hex(body.as_bytes());

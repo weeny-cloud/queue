@@ -11,6 +11,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/aws/aws-sdk-go-v2/service/sqs/types"
 	amqp "github.com/rabbitmq/amqp091-go"
+	"github.com/weeny-cloud/queue/worker"
 	"log"
 	"net/http"
 	"os"
@@ -47,7 +48,11 @@ func main() {
 	workersGroup := flag.Int("receive-batch", 0, "receive batch or prefetch, defaults to publish batch size")
 	individualDeletes := flag.Bool("individual-deletes", false, "delete each SQS receipt separately after a batched receive")
 	meterFile := flag.String("http-meter", "", "record SQS call counts and time to response headers")
+	readyWorker := flag.Bool("ready-worker", false, "use the Go SQS worker with consumers as the maximum total in-flight jobs")
 	flag.Parse()
+	if *readyWorker && (*kind != "sqs" || *individualDeletes || *workersGroup > 1 || *unlimited) {
+		log.Fatal("ready-worker requires a fixed-rate SQS workload and controls its own receive and delete batching")
+	}
 	if *consumers == 0 {
 		*consumers = *workers
 	}
@@ -126,6 +131,23 @@ func main() {
 				_, e := client.SendMessage(c, &sqs.SendMessageInput{QueueUrl: q.QueueUrl, MessageBody: &b})
 				return e
 			})
+		}
+		if *readyWorker {
+			receivers = append(receivers, func(c context.Context, receive func(string) func()) error {
+				var pending sync.Map
+				w := worker.Worker{Client: client, QueueURL: *q.QueueUrl, Concurrency: *consumers,
+					Handle: func(_ context.Context, m types.Message) error {
+						pending.Store(*m.ReceiptHandle, receive(aws.ToString(m.Body)))
+						return nil
+					},
+					OnDeleted: func(m types.Message) {
+						finish, _ := pending.LoadAndDelete(*m.ReceiptHandle)
+						finish.(func())()
+					},
+				}
+				return w.Run(c)
+			})
+			break
 		}
 		for i := 0; i < *consumers; i++ {
 			receivers = append(receivers, func(c context.Context, receive func(string) func()) error {
