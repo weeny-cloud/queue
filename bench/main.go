@@ -14,6 +14,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"runtime/pprof"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,6 +41,7 @@ func main() {
 	queueType := flag.String("queue-type", "classic", "AMQP queue type")
 	unlimited := flag.Bool("unlimited", false, "run one publisher and one consumer for the configured duration, recording completed calls/sec")
 	probe := flag.String("probe-file", "", "measure 4 KiB write and fsync on this fixture path")
+	cpuProfile := flag.String("cpu-profile", "", "write a Go CPU profile of the fixed-rate workload")
 	flag.Parse()
 	if *probe != "" {
 		f, err := os.OpenFile(*probe, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
@@ -226,6 +228,17 @@ func main() {
 		throughput(ctx, senders[0], receivers[0], time.Duration(*seconds)*time.Second, *size)
 		return
 	}
+	var profile *os.File
+	if *cpuProfile != "" {
+		var err error
+		profile, err = os.Create(*cpuProfile)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err = pprof.StartCPUProfile(profile); err != nil {
+			log.Fatal(err)
+		}
+	}
 	count := *rate * (*warmup + *seconds)
 	samples := make([]row, count)
 	start := time.Now().Add(100 * time.Millisecond)
@@ -309,6 +322,12 @@ func main() {
 	}
 	cancel()
 	subs.Wait()
+	if profile != nil {
+		pprof.StopCPUProfile()
+		if err := profile.Close(); err != nil {
+			log.Fatal(err)
+		}
+	}
 	f, e := os.Create(*output)
 	if e != nil {
 		log.Fatal(e)

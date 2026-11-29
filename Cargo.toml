@@ -34,3 +34,4 @@ strip = true
 default = ["sqlite"]
 sqlite = ["dep:rusqlite"]
 bench-segments = ["sqlite"]
+bench-trace = []

@@ -341,7 +341,7 @@ impl Journal {
         if self.pending.is_empty() {
             return Ok(None);
         }
-        self.file.write_all(&self.pending)?;
+        timed!(APPEND, self.file.write_all(&self.pending))?;
         self.end += self.pending.len() as u64;
         self.pending.clear();
         Ok(Some(self.sync_file.clone()))
@@ -373,7 +373,7 @@ impl Journal {
                     + self.index.jobs.len() as u64 * 192
                     + self.index.queues.len() as u64 * 256)
         {
-            self.compact()?;
+            timed!(COMPACT, self.compact())?;
         }
         Ok(())
     }
@@ -530,10 +530,10 @@ impl Journal {
                     .retain(|k, _| names.is_some_and(|ns| ns.iter().any(|n| n == "All" || n == k)));
                 Ok(json!({"Attributes":attrs}))
             }
-            "ReceiveMessage" => self.receive(q, &a, p, now),
-            "SendMessage" | "DeleteMessage" | "ChangeMessageVisibility" => {
-                self.single(q, &a, op, p, now)
-            }
+            "ReceiveMessage" => timed!(RECEIVE, self.receive(q, &a, p, now)),
+            "SendMessage" => timed!(SEND, self.single(q, &a, op, p, now)),
+            "DeleteMessage" => timed!(DELETE, self.single(q, &a, op, p, now)),
+            "ChangeMessageVisibility" => self.single(q, &a, op, p, now),
             "SendMessageBatch" | "DeleteMessageBatch" | "ChangeMessageVisibilityBatch" => {
                 let entries = api::batch_entries(op, p)?;
                 let mut ok = Vec::new();
