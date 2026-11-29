@@ -35,54 +35,65 @@ func (w Worker) Run(parent context.Context) error {
 	}
 	ctx, stop := context.WithCancelCause(parent)
 	defer stop(nil)
-	var lanes sync.WaitGroup
-	for remaining := w.Concurrency; remaining > 0; remaining -= 10 {
-		n := min(remaining, 10)
-		lanes.Go(func() { w.lane(ctx, stop, n) })
+	credits := &leaseCredits{remaining: w.Concurrency}
+	credits.changed = sync.NewCond(&credits.mu)
+	wake := context.AfterFunc(ctx, func() {
+		credits.mu.Lock()
+		credits.changed.Broadcast()
+		credits.mu.Unlock()
+	})
+	defer wake()
+
+	ready := make(chan types.Message, w.Concurrency)
+	var tasks sync.WaitGroup
+	pollers := (w.Concurrency-1)/10 + 1
+	for range (pollers-1)/2 + 1 {
+		tasks.Go(func() { w.deleteReady(ctx, stop, credits, ready) })
 	}
-	lanes.Wait()
+	for range pollers {
+		tasks.Go(func() { w.poll(ctx, stop, credits, ready, &tasks) })
+	}
+	tasks.Wait()
 	return context.Cause(ctx)
 }
 
-func (w Worker) lane(ctx context.Context, stop context.CancelCauseFunc, limit int) {
-	slots := make(chan struct{}, limit)
-	for range limit {
-		slots <- struct{}{}
+// Reserve up to ten slots in one operation. Any poller can use the slots
+// returned by a short receive or a confirmed delete.
+type leaseCredits struct {
+	mu        sync.Mutex
+	changed   *sync.Cond
+	remaining int
+}
+
+func (c *leaseCredits) reserve(ctx context.Context) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for c.remaining == 0 && ctx.Err() == nil {
+		c.changed.Wait()
 	}
-	ready := make(chan types.Message, limit)
-	var tasks sync.WaitGroup
-	tasks.Go(func() {
-		for ctx.Err() == nil {
-			var first types.Message
-			select {
-			case <-ctx.Done():
-				return
-			case first = <-ready:
-			}
-			messages := []types.Message{first}
-			for len(ready) > 0 && len(messages) < 10 {
-				messages = append(messages, <-ready)
-			}
-			if err := w.remove(ctx, messages); err != nil {
-				stop(err)
-				return
-			}
-			for range messages {
-				slots <- struct{}{}
-			}
-		}
-	})
-	defer tasks.Wait()
-	for ctx.Err() == nil {
-		select {
-		case <-ctx.Done():
+	if ctx.Err() != nil {
+		return 0
+	}
+	n := min(c.remaining, 10)
+	c.remaining -= n
+	return n
+}
+
+func (c *leaseCredits) release(n int) {
+	if n == 0 {
+		return
+	}
+	c.mu.Lock()
+	c.remaining += n
+	c.changed.Signal()
+	c.mu.Unlock()
+}
+
+func (w Worker) poll(ctx context.Context, stop context.CancelCauseFunc, credits *leaseCredits, ready chan<- types.Message, tasks *sync.WaitGroup) {
+	for {
+		n := credits.reserve(ctx)
+		if n == 0 {
 			return
-		case <-slots:
-		}
-		n := 1
-		for len(slots) > 0 && n < limit {
-			<-slots
-			n++
 		}
 		out, err := w.Client.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{
 			QueueUrl: &w.QueueURL, WaitTimeSeconds: 20, MaxNumberOfMessages: int32(n),
@@ -95,9 +106,7 @@ func (w Worker) lane(ctx context.Context, stop context.CancelCauseFunc, limit in
 			stop(fmt.Errorf("queue returned more messages than requested"))
 			return
 		}
-		for i := len(out.Messages); i < n; i++ {
-			slots <- struct{}{}
-		}
+		credits.release(n - len(out.Messages))
 		for _, m := range out.Messages {
 			tasks.Go(func() {
 				if m.ReceiptHandle == nil || *m.ReceiptHandle == "" {
@@ -114,6 +123,32 @@ func (w Worker) lane(ctx context.Context, stop context.CancelCauseFunc, limit in
 				}
 			})
 		}
+	}
+}
+
+func (w Worker) deleteReady(ctx context.Context, stop context.CancelCauseFunc, credits *leaseCredits, ready <-chan types.Message) {
+	for ctx.Err() == nil {
+		var batch [10]types.Message
+		select {
+		case <-ctx.Done():
+			return
+		case batch[0] = <-ready:
+		}
+		n := 1
+	drain:
+		for n < len(batch) {
+			select {
+			case batch[n] = <-ready:
+				n++
+			default:
+				break drain
+			}
+		}
+		if err := w.remove(ctx, batch[:n]); err != nil {
+			stop(err)
+			return
+		}
+		credits.release(n)
 	}
 }
 

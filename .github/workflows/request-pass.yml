@@ -7,7 +7,7 @@ on:
       suite:
         description: Select the paired benchmark experiment
         type: choice
-        options: [requests, headroom, worker-probe, phases, signed-client]
+        options: [requests, headroom, worker-probe, phases, signed-client, worker-scheduling]
         default: requests
 jobs:
   compare:
@@ -17,15 +17,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        workload: ${{ fromJSON(inputs.suite == 'signed-client' && '["signed-client"]' || inputs.suite == 'phases' && '["phases"]' || inputs.suite == 'worker-probe' && '["worker-probe"]' || inputs.suite == 'headroom' && '["headroom"]' || '["quiet","load"]') }}
+        workload: ${{ fromJSON(inputs.suite && inputs.suite != 'requests' && format('["{0}"]', inputs.suite) || '["quiet","load"]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        if: matrix.workload == 'quiet' || matrix.workload == 'load'
+        if: matrix.workload == 'quiet' || matrix.workload == 'load' || matrix.workload == 'worker-scheduling'
         with:
-          ref: a7267f0ce4693b91f7c2af176a34c2da76a703f4
+          ref: ${{ matrix.workload == 'worker-scheduling' && 'e99e887fd8c233d415f2aa14543ccc7a29ff08b3' || 'a7267f0ce4693b91f7c2af176a34c2da76a703f4' }}
           path: baseline
       - uses: actions/setup-go@v5
         with:
@@ -40,6 +40,9 @@ jobs:
           cargo build --release --locked --no-default-features
           cp target/release/weeny-queue target/candidate
           (cd bench && go build -o ../target/queue-bench .)
+          if [[ "$WORKLOAD" = worker-scheduling ]]; then
+            go -C baseline/bench build -o "$GITHUB_WORKSPACE/target/queue-bench-lanes" .
+          fi
           if [[ "$WORKLOAD" != quiet && "$WORKLOAD" != load ]]; then
             sudo env "PATH=$PATH" python3 bench/profile/headroom.py "$RUNNER_TEMP/results" "$WORKLOAD"
           else

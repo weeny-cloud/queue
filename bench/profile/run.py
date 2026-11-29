@@ -136,7 +136,7 @@ def stop_perf(proc, pid, folder):
                                stdout=output, stderr=subprocess.STDOUT, check=True)
 
 
-def run(mode, case, rep, *, variant=None, seconds=5, concurrency=None, size=1024, client_args=()):
+def run(mode, case, rep, *, variant=None, seconds=5, concurrency=None, size=1024, client_args=(), client_binary="queue-bench"):
     label, rate, batch, clients, servers = case
     traced = label == "trace"
     folder = OUT / f"{variant or mode}-{label}-{rep}"
@@ -160,7 +160,7 @@ def run(mode, case, rep, *, variant=None, seconds=5, concurrency=None, size=1024
         entry = ["wq", "serve", "--data-dir", "/data", "--listen", "0.0.0.0:9324", "--public-url", url]
     else:
         url, entry = f"amqp://guest:guest@127.0.0.1:{port}/", []
-    bench = ["taskset","-c",client_cpus, BIN/"queue-bench", "-broker","sqs" if mode=="journal" else "amqp",
+    bench = ["taskset","-c",client_cpus, BIN/client_binary, "-broker","sqs" if mode=="journal" else "amqp",
              "-endpoint",url]
     env = dict(os.environ, GOMAXPROCS=str(clients), NO_PROXY="127.0.0.1")
     command("docker", "run", "-d", *flags, IMAGE[mode], *entry)

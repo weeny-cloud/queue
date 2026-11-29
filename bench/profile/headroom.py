@@ -15,7 +15,7 @@ def main():
         binaries=command("sha256sum", BIN / "candidate", BIN / "queue-bench"),
         images={k: command("docker", "inspect", "-f", "{{.Id}}", v) for k, v in IMAGE.items()},
     ))
-    if sys.argv[2:] in (["phases"], ["signed-client"]):
+    if sys.argv[2:] in (["phases"], ["signed-client"], ["worker-scheduling"]):
         # Use one full physical core per role even when SMT siblings have
         # nonconsecutive CPU numbers on the runner.
         topology = command("lscpu", "-p=CPU,CORE,SOCKET")
@@ -29,6 +29,27 @@ def main():
         if len(pairs) < 2:
             raise RuntimeError("The phase experiment requires two cores with SMT")
         CPUS[:] = pairs[0] + pairs[1]
+        if sys.argv[2:] == ["worker-scheduling"]:
+            profiles = [("stock", []), ("direct-worker", ["-lean-worker"]),
+                        ("direct-both", ["-lean-worker", "-lean-publish"])]
+            versions = [("lanes", "queue-bench-lanes"), ("pool", "queue-bench")]
+            for rep in (1, 2):
+                for profile, args in profiles:
+                    for version, executable in versions:
+                        label = profile + "-" + version
+                        meter = OUT / f"candidate-{label}-{rep}" / "http.json"
+                        run("journal", (label, 20000, 1, 2, 2), rep, seconds=10,
+                            concurrency=96, variant="candidate", client_binary=executable,
+                            client_args=["-ready-worker", "-consumers", "160", "-http-meter", meter, *args])
+                profiles.reverse()
+                versions.reverse()
+            for version, executable in versions:
+                label = "sparse-" + version
+                run("journal", (label, 1, 1, 2, 2), 1, seconds=12, concurrency=1,
+                    variant="candidate", client_binary=executable, client_args=[
+                        "-ready-worker", "-consumers", "160", "-http-meter",
+                        OUT / f"candidate-{label}-1" / "http.json"])
+            return
         cases = [("phased", 40000, 6, ["-separate-phases"]),
                  ("combined", 20000, 12, [])]
         if sys.argv[2:] == ["signed-client"]:
