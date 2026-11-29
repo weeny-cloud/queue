@@ -28,6 +28,10 @@ IMAGE = {"journal": "ubuntu:24.04", "lavinmq": "cloudamqp/lavinmq:2.11.2"}
 CASES = [("low", 1000, 1, 2, 2), ("single", 10000, 1, 2, 2),
          ("client1", 10000, 1, 1, 2), ("broker1", 10000, 1, 2, 1),
          ("batch", 10000, 10, 2, 2), ("trace", 10000, 1, 2, 2)]
+SPLIT = "--split-batches" in sys.argv[2:]
+SPLIT_CASES = [("single", 10000, 1, 2, 2), ("publish10", 10000, 10, 2, 2),
+               ("workers10", 10000, 1, 2, 2), ("pull10", 10000, 1, 2, 2),
+               ("batch", 10000, 10, 2, 2)]
 PERF = os.environ.get("BENCH_PERF", "perf")
 
 
@@ -169,9 +173,15 @@ def run(mode, case, rep):
                 before_stages, before_reports = dump_stages(name)
             perf = start_perf(pid, folder)
         a = snapshot(pid)
+        extra = []
+        if SPLIT:
+            recv = 10 if label in {"workers10","pull10","batch"} else 1
+            extra = ["-receive-batch", str(recv), "-http-meter", folder/"http.json"]
+            if label == "pull10":
+                extra.append("-individual-deletes")
         with (folder/"client.log").open("w") as log:
             subprocess.run(["/usr/bin/time","-f","%U %S","-o",folder/"client-cpu.txt",*bench,"-rate",str(rate),
-                            "-batch-size",str(batch),"-warmup","1","-seconds","5","-output",folder/"samples.csv",
+                            "-batch-size",str(batch),*extra,"-warmup","1","-seconds","5","-output",folder/"samples.csv",
                             *(["-cpu-profile",folder/"client.pprof"] if traced else [])],
                            env=env, check=True, stdout=log, stderr=subprocess.STDOUT)
         b = snapshot(pid)
@@ -213,6 +223,7 @@ if __name__ == "__main__":
          kernel=command("uname","-a"), commit=command("git","rev-parse","HEAD"), assigned=CPUS,
          images={k:command("docker","inspect","-f","{{.Id}}",v) for k,v in IMAGE.items()}))
     for rep in range(1,4):
-        for case in CASES if rep % 2 else reversed(CASES):
-            for mode in (("journal","lavinmq") if rep%2 else ("lavinmq","journal")):
+        cases = SPLIT_CASES if SPLIT else CASES
+        for case in cases if rep % 2 else reversed(cases):
+            for mode in (("journal",) if SPLIT else ("journal","lavinmq") if rep%2 else ("lavinmq","journal")):
                 run(mode,case,rep)

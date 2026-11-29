@@ -42,7 +42,13 @@ func main() {
 	unlimited := flag.Bool("unlimited", false, "run one publisher and one consumer for the configured duration, recording completed calls/sec")
 	probe := flag.String("probe-file", "", "measure 4 KiB write and fsync on this fixture path")
 	cpuProfile := flag.String("cpu-profile", "", "write a Go CPU profile of the fixed-rate workload")
+	workersGroup := flag.Int("receive-batch", 0, "receive batch or prefetch, defaults to publish batch size")
+	individualDeletes := flag.Bool("individual-deletes", false, "delete each SQS receipt separately after a batched receive")
+	meterFile := flag.String("http-meter", "", "record SQS call counts and time to response headers")
 	flag.Parse()
+	if *workersGroup == 0 {
+		*workersGroup = *group
+	}
 	if *probe != "" {
 		f, err := os.OpenFile(*probe, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if err != nil {
@@ -66,7 +72,7 @@ func main() {
 		}
 		return
 	}
-	if *group < 1 || *group > 10 || *rate < 1 || *seconds < 1 || *workers < 1 || *size < 12 {
+	if *workersGroup < 1 || *workersGroup > 10 || *group < 1 || *group > 10 || *rate < 1 || *seconds < 1 || *workers < 1 || *size < 12 {
 		log.Fatal("invalid benchmark parameters")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(*warmup+*seconds)*time.Second+90*time.Second)
@@ -75,13 +81,19 @@ func main() {
 	var senders []sender
 	var receivers []receiver
 	var cleanup func()
+	var meter *httpMeter
 	switch *kind {
 	case "sqs":
 		// Explicit endpoint and fixture keys: this harness cannot accidentally use an AWS account.
 		transport := http.DefaultTransport.(*http.Transport).Clone()
 		transport.MaxIdleConns = 4 * (*workers)
 		transport.MaxIdleConnsPerHost = 4 * (*workers)
-		client := sqs.New(sqs.Options{Region: "us-east-1", BaseEndpoint: endpoint, Credentials: credentials.NewStaticCredentialsProvider("bench", "bench-secret", ""), RetryMaxAttempts: 1, HTTPClient: &http.Client{Transport: transport}})
+		var wire http.RoundTripper = transport
+		if *meterFile != "" {
+			meter = &httpMeter{base: transport}
+			wire = meter
+		}
+		client := sqs.New(sqs.Options{Region: "us-east-1", BaseEndpoint: endpoint, Credentials: credentials.NewStaticCredentialsProvider("bench", "bench-secret", ""), RetryMaxAttempts: 1, HTTPClient: &http.Client{Transport: wire}})
 		q, e := client.CreateQueue(ctx, &sqs.CreateQueueInput{QueueName: &name})
 		if e != nil {
 			log.Fatal(e)
@@ -111,11 +123,11 @@ func main() {
 			})
 			receivers = append(receivers, func(c context.Context, receive func(string) func()) error {
 				for c.Err() == nil {
-					r, e := client.ReceiveMessage(c, &sqs.ReceiveMessageInput{QueueUrl: q.QueueUrl, WaitTimeSeconds: 1, MaxNumberOfMessages: int32(*group)})
+					r, e := client.ReceiveMessage(c, &sqs.ReceiveMessageInput{QueueUrl: q.QueueUrl, WaitTimeSeconds: 1, MaxNumberOfMessages: int32(*workersGroup)})
 					if e != nil {
 						return e
 					}
-					if *group > 1 && len(r.Messages) > 0 {
+					if *workersGroup > 1 && !*individualDeletes && len(r.Messages) > 0 {
 						entries := make([]types.DeleteMessageBatchRequestEntry, len(r.Messages))
 						done := make([]func(), len(r.Messages))
 						for i, m := range r.Messages {
@@ -134,8 +146,20 @@ func main() {
 						}
 						continue
 					}
-					for _, m := range r.Messages {
-						ack := receive(aws.ToString(m.Body))
+					var arrived []func()
+					if *individualDeletes && *workersGroup > 1 {
+						arrived = make([]func(), len(r.Messages))
+						for i, m := range r.Messages {
+							arrived[i] = receive(aws.ToString(m.Body))
+						}
+					}
+					for i, m := range r.Messages {
+						var ack func()
+						if arrived != nil {
+							ack = arrived[i]
+						} else {
+							ack = receive(aws.ToString(m.Body))
+						}
 						_, e = client.DeleteMessage(c, &sqs.DeleteMessageInput{QueueUrl: q.QueueUrl, ReceiptHandle: m.ReceiptHandle})
 						if e != nil {
 							return e
@@ -192,7 +216,7 @@ func main() {
 			if e != nil {
 				log.Fatal(e)
 			}
-			if e = sub.Qos(*group, 0, false); e != nil {
+			if e = sub.Qos(*workersGroup, 0, false); e != nil {
 				log.Fatal(e)
 			}
 			deliveries, e := sub.Consume(name, "", false, false, false, false, nil)
@@ -322,6 +346,11 @@ func main() {
 	}
 	cancel()
 	subs.Wait()
+	if meter != nil {
+		if err := meter.save(*meterFile); err != nil {
+			log.Fatal(err)
+		}
+	}
 	if profile != nil {
 		pprof.StopCPUProfile()
 		if err := profile.Close(); err != nil {

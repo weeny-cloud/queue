@@ -5,7 +5,7 @@ on:
     branches: [perf/trace-brokers]
 jobs:
   profile:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[meter]')
+    if: github.event_name == 'workflow_dispatch' || (contains(github.event.head_commit.message, '[meter]') || contains(github.event.head_commit.message, '[batch-meter]'))
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -28,7 +28,11 @@ jobs:
           gcc -O2 -shared -fPIC -Wall -Werror bench/profile/io.c -o target/io.so -ldl
       - run: |
           perf_bin=$(find /usr/lib/linux-tools -name perf -type f 2>/dev/null | sort -V | tail -1)
-          sudo env "PATH=$PATH" "HOME=$RUNNER_TEMP" "BENCH_PERF=${perf_bin:-perf}" python3 bench/profile/run.py "$RUNNER_TEMP/queue-profile"
+          args=()
+          if [[ "$SPLIT" == true ]]; then args+=(--split-batches); fi
+          sudo env "PATH=$PATH" "HOME=$RUNNER_TEMP" "BENCH_PERF=${perf_bin:-perf}" python3 bench/profile/run.py "$RUNNER_TEMP/queue-profile" "${args[@]}"
+        env:
+          SPLIT: ${{ contains(github.event.head_commit.message, '[batch-meter]') }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
