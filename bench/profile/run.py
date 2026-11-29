@@ -125,7 +125,7 @@ def stop_perf(proc, pid, folder):
     if proc.wait() == 0:
         with (folder/"broker-cpu.txt").open("w") as output:
             subprocess.run([PERF, "report","--stdio","--no-children","--percent-limit","0.5",
-                            "--no-call-graph","--symfs",f"/proc/{pid}/root","-i",folder/"broker.perf.data"],
+                            "-g","none","--symfs",f"/proc/{pid}/root","-i",folder/"broker.perf.data"],
                            stdout=output, stderr=subprocess.STDOUT)
 
 
@@ -197,7 +197,7 @@ def run(mode, case, rep):
             perf = None
             for top in ("flat", "cum"):
                 (folder/f"client-{top}.txt").write_text(command("go","tool","pprof","-top",
-                     "-"+top,"-nodecount=55",BIN/"queue-bench",folder/"client.pprof")+"\n")
+                     *(["-cum"] if top == "cum" else []),"-nodecount=55",BIN/"queue-bench",folder/"client.pprof")+"\n")
         attempts=rate*6
         cpu=[float(v) for v in (folder/"client-cpu.txt").read_text().split()]
         stats = summarize_samples(folder/"samples.csv", rate*5)

@@ -10,7 +10,7 @@
 #include <unistd.h>
 
 struct metric { uint64_t calls, elapsed_ns, errors, buckets[32]; };
-enum { FILE_SYNC, DATA_SYNC, FS_SYNC, MAP_SYNC, READ_AT, READ_AT64, N };
+enum { FILE_SYNC, DATA_SYNC, FS_SYNC, MAPPED_FILE_SYNC, READ_AT, READ_AT64, N };
 static struct metric *metrics;
 static int (*next_fsync)(int), (*next_fdatasync)(int), (*next_syncfs)(int);
 static int (*next_msync)(void *, size_t, int);
@@ -65,7 +65,7 @@ int fdatasync(int fd) { MEASURE(DATA_SYNC, next_fdatasync(fd)); }
 int syncfs(int fd) { MEASURE(FS_SYNC, next_syncfs(fd)); }
 int msync(void *p, size_t size, int flags) {
     if (!(flags & MS_SYNC)) return next_msync(p, size, flags);
-    MEASURE(MAP_SYNC, next_msync(p, size, flags));
+    MEASURE(MAPPED_FILE_SYNC, next_msync(p, size, flags));
 }
 ssize_t pread(int fd, void *p, size_t n, off_t offset) {
     MEASURE(READ_AT, next_pread(fd, p, n, offset));
