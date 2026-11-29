@@ -1,0 +1,102 @@
+name: Linux verification
+on:
+  push:
+    branches: [main, feat/durable-queue]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: bench/go.mod
+          cache-dependency-path: bench/go.sum
+      - run: cargo fmt --check && cargo test --locked --all-features && cargo clippy --locked --all-targets --all-features -- -D warnings
+      - run: bash bench/build.sh
+      - run: |
+          python3 -m venv .venv
+          .venv/bin/pip install boto3
+          npm ci --prefix tests
+          .venv/bin/python tests/restore.py target/weeny-queue-linux-${{ matrix.arch }}
+          .venv/bin/python tests/tls.py target/weeny-queue-linux-${{ matrix.arch }}
+          .venv/bin/python tests/crash.py --binary target/queue-linux-bench
+          .venv/bin/python tests/crash.py --binary target/queue-linux-bench --segments
+      - run: |
+          target/weeny-queue-linux-${{ matrix.arch }} serve --listen 127.0.0.1:19324 --data-dir "$RUNNER_TEMP/queue" &
+          pid=$!
+          trap 'kill "$pid"' EXIT
+          AWS_ACCESS_KEY_ID=bench AWS_SECRET_ACCESS_KEY=bench-secret aws --endpoint-url http://127.0.0.1:19324 --region us-east-1 sqs list-queues
+          .venv/bin/python tests/sdk.py
+          node tests/sdk.mjs
+        env:
+          WEENY_QUEUE_ACCESS_KEY: bench
+          WEENY_QUEUE_SECRET_KEY: bench-secret
+      - uses: actions/upload-artifact@v4
+        with:
+          name: weeny-queue-linux-${{ matrix.arch }}
+          path: target/weeny-queue-linux-${{ matrix.arch }}
+  benchmark:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[bench-linux]') || contains(github.event.head_commit.message, '[bench-quorum]')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: bench/go.mod
+          cache-dependency-path: bench/go.sum
+      - run: bash bench/build.sh
+      - run: OUT="$GITHUB_WORKSPACE/bench/runs/linux" bash bench/local.sh
+        env:
+          MODES: ${{ contains(github.event.head_commit.message, '[bench-quorum]') && 'quorum' || 'sqlite segments rabbitmq lavinmq quorum' }}
+      - run: python3 bench/report.py bench/runs/linux bench/runs/linux
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-linux-measurements
+          path: bench/runs/linux
+
+  qualification:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[qualify-linux]') || contains(github.event.head_commit.message, '[qualify-vm]')))
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(contains(github.event.head_commit.message, '[qualify-vm]') && '["vm"]' || '["vm","sqlite","segments"]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: bench/go.mod
+          cache-dependency-path: bench/go.sum
+      - run: bash bench/build.sh
+      - run: python3 -m venv .venv && .venv/bin/pip install boto3
+      - run: |
+          if [[ "$SUITE" = vm ]]; then
+            VM=1 FULL_DISK=0 BACKLOG=0 bash tests/qualify.sh
+          else
+            VM=0 MODES="$SUITE" bash tests/qualify.sh
+          fi
+        env:
+          PYTHON: .venv/bin/python
+          SUITE: ${{ matrix.suite }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qualification-${{ matrix.suite }}
+          path: bench/runs/qualification
