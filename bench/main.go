@@ -34,6 +34,7 @@ func main() {
 	rate := flag.Int("rate", 100, "offered messages/sec")
 	seconds := flag.Int("seconds", 10, "measurement duration")
 	warmup := flag.Int("warmup", 2, "warmup duration, excluded from CSV")
+	drain := flag.Duration("drain", 90*time.Second, "extra time for scheduled jobs to finish")
 	workers := flag.Int("concurrency", 32, "concurrent producers and default consumer count")
 	consumers := flag.Int("consumers", 0, "independent consumer count (defaults to concurrency)")
 	size := flag.Int("size", 1024, "payload bytes")
@@ -76,10 +77,10 @@ func main() {
 		}
 		return
 	}
-	if *workersGroup < 1 || *workersGroup > 10 || *group < 1 || *group > 10 || *rate < 1 || *seconds < 1 || *workers < 1 || *consumers < 1 || *size < 12 {
+	if *workersGroup < 1 || *workersGroup > 10 || *group < 1 || *group > 10 || *rate < 1 || *seconds < 1 || *workers < 1 || *consumers < 1 || *size < 12 || *drain < 0 {
 		log.Fatal("invalid benchmark parameters")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(*warmup+*seconds)*time.Second+90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(*warmup+*seconds)*time.Second+*drain)
 	defer cancel()
 	name := fmt.Sprintf("wqbench-%d", time.Now().UnixNano())
 	var senders []sender
