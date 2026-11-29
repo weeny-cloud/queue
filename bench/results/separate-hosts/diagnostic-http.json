@@ -1,0 +1,18 @@
+{
+  "CreateQueue": {
+    "calls": 1,
+    "roundtrip_ns": 2592753
+  },
+  "DeleteMessage": {
+    "calls": 200000,
+    "roundtrip_ns": 578996848536
+  },
+  "ReceiveMessage": {
+    "calls": 200032,
+    "roundtrip_ns": 585589375497
+  },
+  "SendMessage": {
+    "calls": 200000,
+    "roundtrip_ns": 717838460237
+  }
+}
