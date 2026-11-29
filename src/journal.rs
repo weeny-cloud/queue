@@ -424,7 +424,21 @@ impl Journal {
         File::open(&self.dir)?.sync_all()?;
         Ok(())
     }
+    #[cfg(test)]
     pub fn run(&mut self, ctx: &Context, op: &str, p: &Value, now: i64) -> Result<Value> {
+        let mut work = api::Work::prepare(op, p);
+        let response = self.execute(ctx, op, p, now, &mut work)?;
+        work.finish(p, response)
+    }
+
+    pub fn execute(
+        &mut self,
+        ctx: &Context,
+        op: &str,
+        p: &Value,
+        now: i64,
+        work: &mut api::Work,
+    ) -> Result<Value> {
         if op == "_maintenance" {
             return Ok(json!({}));
         }
@@ -530,16 +544,16 @@ impl Journal {
                     .retain(|k, _| names.is_some_and(|ns| ns.iter().any(|n| n == "All" || n == k)));
                 Ok(json!({"Attributes":attrs}))
             }
-            "ReceiveMessage" => timed!(RECEIVE, self.receive(q, &a, p, now)),
-            "SendMessage" => timed!(SEND, self.single(q, &a, op, p, now)),
-            "DeleteMessage" => timed!(DELETE, self.single(q, &a, op, p, now)),
-            "ChangeMessageVisibility" => self.single(q, &a, op, p, now),
+            "ReceiveMessage" => timed!(RECEIVE, self.receive(q, &a, p, now, work)),
+            "SendMessage" => timed!(SEND, self.single(q, &a, op, p, now, work)),
+            "DeleteMessage" => timed!(DELETE, self.single(q, &a, op, p, now, work)),
+            "ChangeMessageVisibility" => self.single(q, &a, op, p, now, work),
             "SendMessageBatch" | "DeleteMessageBatch" | "ChangeMessageVisibilityBatch" => {
                 let entries = api::batch_entries(op, p)?;
                 let mut ok = Vec::new();
                 let mut failed = Vec::new();
                 for e in entries {
-                    match self.single(q,&a,op.trim_end_matches("Batch"),e,now){
+                    match self.single(q,&a,op.trim_end_matches("Batch"),e,now,work){
                         Ok(mut v)=>{v["Id"]=e["Id"].clone();ok.push(v);}
                         Err(err) if err.status==400=>failed.push(json!({"Id":e["Id"],"Code":err.code,"Message":err.message,"SenderFault":true})),
                         Err(err)=>return Err(err)
@@ -553,12 +567,20 @@ impl Journal {
             )),
         }
     }
-    fn single(&mut self, q: u64, a: &Value, op: &str, p: &Value, now: i64) -> Result<Value> {
+    fn single(
+        &mut self,
+        q: u64,
+        a: &Value,
+        op: &str,
+        p: &Value,
+        now: i64,
+        work: &mut api::Work,
+    ) -> Result<Value> {
         if op == "SendMessage" {
-            let (payload, md5, delay) = api::prepare_message(p, a)?;
+            let (payload, delay) = work.take_send(p, a)?;
             let id = Uuid::new_v4().to_string();
             let mut out = json!({"MessageId":id,"MD5OfMessageBody":payload.digest});
-            if let Some(md5) = md5 {
+            if let Some(md5) = payload.attribute_digest {
                 out["MD5OfMessageAttributes"] = json!(md5);
             }
             let state = JobState {
@@ -572,10 +594,7 @@ impl Journal {
                 receipt: None,
             };
             let seq = self.index.allocate();
-            self.record(
-                Record::Put(seq, state),
-                &serde_json::to_vec(&payload).map_err(Error::internal)?,
-            )?;
+            self.record(Record::Put(seq, state), &payload.bytes)?;
             return Ok(out);
         }
         let h = text(p, "ReceiptHandle")?;
@@ -602,7 +621,14 @@ impl Journal {
         }
         Ok(json!({}))
     }
-    fn receive(&mut self, q: u64, a: &Value, p: &Value, now: i64) -> Result<Value> {
+    fn receive(
+        &mut self,
+        q: u64,
+        a: &Value,
+        p: &Value,
+        now: i64,
+        work: &mut api::Work,
+    ) -> Result<Value> {
         let max = number(
             p.get("MaxNumberOfMessages"),
             1,
@@ -637,7 +663,7 @@ impl Journal {
             .take(max)
             .map(|(_, id)| *id)
             .collect();
-        let mut jobs = Vec::with_capacity(ids.len());
+        work.deliveries.reserve(ids.len());
         let mut moved = false;
         for id in ids {
             let e = &self.index.jobs[&id];
@@ -661,12 +687,21 @@ impl Journal {
             let h = Uuid::new_v4().to_string();
             let count = s.count + 1;
             let first = if s.count == 0 { now } else { s.first };
-            jobs.push(api::delivery(p, body, &s.id, &h, s.sent, count, first)?);
+            work.deliveries.push(api::Delivery {
+                payload: body,
+                id: s.id.clone(),
+                receipt: h.clone(),
+                sent: s.sent,
+                count,
+                first,
+            });
             self.record(Record::Lease(id, now + 1000 * vis, count, first, h), &[])?;
         }
-        let empty = jobs.is_empty();
+        let empty = work.deliveries.is_empty();
         let mut out = json!({});
-        out["Messages"] = Value::Array(jobs);
+        if empty {
+            out["Messages"] = Value::Array(Vec::new());
+        }
         if moved {
             out["_notify"] = json!(true);
         }

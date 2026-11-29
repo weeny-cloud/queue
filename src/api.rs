@@ -151,10 +151,80 @@ pub(crate) struct StoredPayload {
     digest: String,
 }
 
-pub(crate) fn prepare_message<'a>(
-    p: &'a Value,
-    a: &Value,
-) -> Result<(PayloadRef<'a>, Option<String>, i64)> {
+pub(crate) struct PreparedSend {
+    pub bytes: Vec<u8>,
+    pub digest: String,
+    pub attribute_digest: Option<String>,
+    size: usize,
+}
+
+pub(crate) struct Delivery {
+    pub payload: StoredPayload,
+    pub id: String,
+    pub receipt: String,
+    pub sent: i64,
+    pub count: i64,
+    pub first: i64,
+}
+
+#[derive(Default)]
+pub(crate) struct Work {
+    sends: std::collections::VecDeque<Result<PreparedSend>>,
+    pub deliveries: Vec<Delivery>,
+}
+
+impl Work {
+    pub fn prepare(op: &str, p: &Value) -> Self {
+        let sends = match op {
+            "SendMessage" => [prepare_message(p)].into(),
+            "SendMessageBatch" => p["Entries"]
+                .as_array()
+                .filter(|e| e.len() <= 10)
+                .into_iter()
+                .flatten()
+                .map(prepare_message)
+                .collect(),
+            _ => Default::default(),
+        };
+        Self {
+            sends,
+            deliveries: Vec::new(),
+        }
+    }
+
+    // Queue settings may change between preparation and the writer transaction.
+    pub fn take_send(&mut self, p: &Value, a: &Value) -> Result<(PreparedSend, i64)> {
+        let send = self
+            .sends
+            .pop_front()
+            .expect("prepared send for each entry")?;
+        if send.size > attr(a, "MaximumMessageSize") as usize {
+            return Err(Error::invalid("Message exceeds MaximumMessageSize"));
+        }
+        let delay = number(
+            p.get("DelaySeconds"),
+            attr(a, "DelaySeconds"),
+            0,
+            900,
+            "DelaySeconds",
+        )?;
+        Ok((send, delay))
+    }
+
+    pub fn finish(self, p: &Value, mut response: Value) -> Result<Value> {
+        if !self.deliveries.is_empty() {
+            let messages = self
+                .deliveries
+                .into_iter()
+                .map(|d| delivery(p, d.payload, &d.id, &d.receipt, d.sent, d.count, d.first))
+                .collect::<Result<Vec<_>>>()?;
+            response["Messages"] = Value::Array(messages);
+        }
+        Ok(response)
+    }
+}
+
+fn prepare_message(p: &Value) -> Result<PreparedSend> {
     if [
         "MessageGroupId",
         "MessageDeduplicationId",
@@ -181,25 +251,18 @@ pub(crate) fn prepare_message<'a>(
     let attrs = &p["MessageAttributes"];
     let ad = attr_digest(attrs)?;
     let size = message_size(p);
-    if size > attr(a, "MaximumMessageSize") as usize {
-        return Err(Error::invalid("Message exceeds MaximumMessageSize"));
-    }
-    let delay = number(
-        p.get("DelaySeconds"),
-        attr(a, "DelaySeconds"),
-        0,
-        900,
-        "DelaySeconds",
-    )?;
-    Ok((
-        PayloadRef {
-            body,
-            digest,
-            attrs,
-        },
-        ad,
-        delay,
-    ))
+    let payload = PayloadRef {
+        body,
+        digest,
+        attrs,
+    };
+    let bytes = serde_json::to_vec(&payload).map_err(Error::internal)?;
+    Ok(PreparedSend {
+        bytes,
+        digest: payload.digest,
+        attribute_digest: ad,
+        size,
+    })
 }
 
 pub(crate) fn delivery(
@@ -289,10 +352,10 @@ mod payload_tests {
             "username":{"DataType":"String","StringValue":"x"}
         });
         let request = json!({"MessageBody":body, "MessageAttributes":attrs});
-        let (new, _, _) = prepare_message(&request, &defaults()).unwrap();
+        let new = prepare_message(&request).unwrap();
         let existing = json!({"attrs":attrs, "body":body, "digest":digest});
         let bytes = serde_json::to_vec(&existing).unwrap();
-        assert_eq!(serde_json::to_vec(&new).unwrap(), bytes);
+        assert_eq!(new.bytes, bytes);
 
         let stored = serde_json::from_slice(&bytes).unwrap();
         let selectors = json!({"MessageAttributeNames":["user.*"]});
