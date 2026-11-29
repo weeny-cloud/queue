@@ -15,7 +15,7 @@ def main():
         binaries=command("sha256sum", BIN / "candidate", BIN / "queue-bench"),
         images={k: command("docker", "inspect", "-f", "{{.Id}}", v) for k, v in IMAGE.items()},
     ))
-    if sys.argv[2:] == ["phases"]:
+    if sys.argv[2:] in (["phases"], ["signed-client"]):
         # Use one full physical core per role even when SMT siblings have
         # nonconsecutive CPU numbers on the runner.
         topology = command("lscpu", "-p=CPU,CORE,SOCKET")
@@ -31,8 +31,22 @@ def main():
         CPUS[:] = pairs[0] + pairs[1]
         cases = [("phased", 40000, 6, ["-separate-phases"]),
                  ("combined", 20000, 12, [])]
+        if sys.argv[2:] == ["signed-client"]:
+            cases = [
+                ("stock", 20000, 12, []),
+                ("direct-worker", 20000, 12, ["-lean-worker"]),
+                ("direct-send", 20000, 12, ["-lean-publish"]),
+                ("direct-both", 20000, 12, ["-lean-publish", "-lean-worker"]),
+                ("phased-stock", 40000, 6, ["-separate-phases"]),
+                ("phased-direct", 40000, 6, ["-separate-phases", "-lean-publish", "-lean-worker"]),
+                ("amqp", 20000, 12, []),
+            ]
         for rep in (1, 2):
             for label, rate, seconds, args in cases:
+                if label == "amqp":
+                    run("lavinmq", (label, rate, 1, 2, 2), rep, seconds=seconds,
+                        concurrency=96, client_args=["-consumers", "16", "-receive-batch", "10"])
+                    continue
                 run("journal", (label, rate, 1, 2, 2), rep, seconds=seconds,
                     concurrency=96, variant="candidate",
                     client_args=["-ready-worker", "-consumers", "160", *args])

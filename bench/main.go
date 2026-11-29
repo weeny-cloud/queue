@@ -50,7 +50,12 @@ func main() {
 	meterFile := flag.String("http-meter", "", "record SQS call counts and time to response headers")
 	readyWorker := flag.Bool("ready-worker", false, "use the Go SQS worker with consumers as the maximum total in-flight jobs")
 	separate := flag.Bool("separate-phases", false, "delay SQS workers until every publisher has confirmed")
+	leanPublish := flag.Bool("lean-publish", false, "use the signed queue client for individual sends")
+	leanWorker := flag.Bool("lean-worker", false, "use the signed queue client for the ready worker")
 	flag.Parse()
+	if (*leanPublish && (*kind != "sqs" || *group != 1)) || (*leanWorker && !*readyWorker) {
+		log.Fatal("lean publishing needs individual SQS sends; lean workers need -ready-worker")
+	}
 	if *separate && (*kind != "sqs" || *unlimited) {
 		log.Fatal("separate phases require fixed-rate SQS publishing")
 	}
@@ -118,7 +123,18 @@ func main() {
 				log.Print(e)
 			}
 		}
+		var lean *worker.SignedQueue
+		if *leanPublish || *leanWorker {
+			lean, e = worker.NewSignedQueue(*endpoint, *q.QueueUrl, "us-east-1", credentials.NewStaticCredentialsProvider("bench", "bench-secret", ""), wire)
+			if e != nil {
+				log.Fatal(e)
+			}
+		}
 		for i := 0; i < *workers; i++ {
+			if *leanPublish {
+				senders = append(senders, func(c context.Context, b []string) error { _, err := lean.Send(c, b[0]); return err })
+				continue
+			}
 			senders = append(senders, func(c context.Context, bodies []string) error {
 				if *group > 1 {
 					entries := make([]types.SendMessageBatchRequestEntry, len(bodies))
@@ -148,6 +164,9 @@ func main() {
 						finish, _ := pending.LoadAndDelete(*m.ReceiptHandle)
 						finish.(func())()
 					},
+				}
+				if *leanWorker {
+					return lean.Run(c, w.Concurrency, w.Handle, w.OnDeleted)
 				}
 				return w.Run(c)
 			})
