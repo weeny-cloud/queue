@@ -1,3 +1,18 @@
+#[cfg(feature = "bench-trace")]
+#[path = "../bench/profile/stages.rs"]
+mod stages;
+
+// The standard release evaluates only the original expression.
+macro_rules! timed {
+    ($metric:ident, $expression:expr) => {{
+        #[cfg(feature = "bench-trace")]
+        let started = std::time::Instant::now();
+        let result = $expression;
+        #[cfg(feature = "bench-trace")]
+        crate::stages::$metric.observe(started);
+        result
+    }};
+}
 mod api;
 mod auth;
 mod commit;
@@ -68,6 +83,8 @@ enum Command {
     },
 }
 struct Job {
+    #[cfg(feature = "bench-trace")]
+    queued: Option<std::time::Instant>,
     op: String,
     p: Arc<Value>,
     reply: oneshot::Sender<error::Result<Value>>,
@@ -178,6 +195,8 @@ impl Server {
         let (reply, rx) = oneshot::channel();
         self.tx
             .send(Job {
+                #[cfg(feature = "bench-trace")]
+                queued: Some(std::time::Instant::now()),
                 op: op.into(),
                 p,
                 reply,
@@ -208,6 +227,10 @@ fn execute_batch(
     let mut i = 0;
     while i < batch.len() {
         let j = &batch[i];
+        #[cfg(feature = "bench-trace")]
+        if let Some(t) = j.queued {
+            stages::DISPATCH_WAIT.observe(t);
+        }
         i += 1;
         let answer = if j.op == "_maintenance" {
             Ok(json!({}))
@@ -323,7 +346,7 @@ fn writer(mut db: Engine, ctx: api::Context, mut rx: mpsc::Receiver<Job>, wake: 
 async fn handle(State(state): State<Server>, uri: Uri, h: HeaderMap, body: Bytes) -> Response {
     let result = async {
         if let Some(auth) = &state.auth {
-            auth.verify(&h, &uri, &body)?;
+            timed!(SIGN, auth.verify(&h, &uri, &body))?;
         }
         let op = h
             .get("x-amz-target")
@@ -333,7 +356,7 @@ async fn handle(State(state): State<Server>, uri: Uri, h: HeaderMap, body: Bytes
             .ok_or_else(|| {
                 Error::bad("UnknownOperationException", "Expected an AmazonSQS action")
             })?;
-        let p: Value = serde_json::from_slice(&body)
+        let p: Value = timed!(DECODE, serde_json::from_slice(&body))
             .map_err(|_| Error::bad("InvalidRequest", "Expected JSON"))?;
         if !p.is_object() {
             return Err(Error::invalid("Expected a JSON object"));
@@ -365,6 +388,8 @@ async fn handle(State(state): State<Server>, uri: Uri, h: HeaderMap, body: Bytes
                 .unwrap_or(end);
             let (reply, mut direct) = oneshot::channel();
             let slot = wake.park(Job {
+                #[cfg(feature = "bench-trace")]
+                queued: None,
                 op: op.to_owned(),
                 p: p.clone(),
                 reply,
@@ -409,7 +434,7 @@ async fn handle(State(state): State<Server>, uri: Uri, h: HeaderMap, body: Bytes
             ("content-type", "application/x-amz-json-1.0"),
             ("x-amzn-requestid", &uuid::Uuid::new_v4().to_string()),
         ],
-        data.to_string(),
+        timed!(ENCODE, data.to_string()),
     )
         .into_response()
 }
@@ -459,6 +484,8 @@ async fn main() -> Result<()> {
     #[cfg(not(feature = "sqlite"))]
     let db = open_journal();
     let db = db.map_err(|e| anyhow::anyhow!("{}", e.message))?;
+    #[cfg(feature = "bench-trace")]
+    stages::install()?;
     let (tx, rx) = mpsc::channel(512);
     let wake = Waiters::default();
     let changed = wake.clone();
@@ -472,6 +499,8 @@ async fn main() -> Result<()> {
             let (reply, _) = oneshot::channel();
             if mt
                 .send(Job {
+                    #[cfg(feature = "bench-trace")]
+                    queued: None,
                     op: "_maintenance".into(),
                     p: Arc::new(Value::Null),
                     reply,

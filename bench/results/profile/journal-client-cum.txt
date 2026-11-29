@@ -1,0 +1,89 @@
+File: queue-bench
+Build ID: e1a6f7945520bbe7441d4f64030a08859f2b46f8
+Type: cpu
+Time: 2026-11-29 08:12:56 GMT
+Duration: 33.67s, Total samples = 50.70s (150.57%)
+Showing nodes accounting for 11.30s, 22.29% of 50.70s total
+Dropped 865 nodes (cum <= 0.25s)
+Showing top 80 nodes out of 310
+      flat  flat%   sum%        cum   cum%
+     0.01s  0.02%  0.02%     23.88s 47.10%  github.com/aws/smithy-go/middleware.decoratedHandler.Handle
+     0.05s 0.099%  0.12%     22.07s 43.53%  github.com/aws/aws-sdk-go-v2/service/sqs.(*serializeRequestMiddleware).HandleSerialize
+     0.01s  0.02%  0.14%     21.93s 43.25%  github.com/aws/smithy-go/middleware.decoratedSerializeHandler.HandleSerialize (partial-inline)
+     0.03s 0.059%   0.2%     21.28s 41.97%  github.com/aws/aws-sdk-go-v2/service/sqs.(*ResolveEndpoint).HandleSerialize
+     0.02s 0.039%  0.24%     20.92s 41.26%  github.com/aws/smithy-go/middleware.decoratedBuildHandler.HandleBuild (partial-inline)
+     0.03s 0.059%   0.3%     20.84s 41.10%  github.com/aws/smithy-go/middleware.(*BuildStep).HandleMiddleware
+     0.02s 0.039%  0.34%     20.83s 41.08%  github.com/aws/aws-sdk-go-v2/aws/middleware.ClientRequestID.HandleBuild
+     0.04s 0.079%  0.41%     20.54s 40.51%  github.com/aws/aws-sdk-go-v2/aws/middleware.(*RequestUserAgent).HandleBuild
+         0     0%  0.41%     20.54s 40.51%  github.com/aws/smithy-go/middleware.serializeWrapHandler.HandleSerialize
+     0.03s 0.059%  0.47%     20.15s 39.74%  github.com/aws/aws-sdk-go-v2/aws/middleware.(*RecursionDetection).HandleBuild
+         0     0%  0.47%     20.01s 39.47%  github.com/aws/smithy-go/middleware.buildWrapHandler.HandleBuild
+     0.03s 0.059%  0.53%        20s 39.45%  github.com/aws/smithy-go/middleware.(*FinalizeStep).HandleMiddleware
+     0.01s  0.02%  0.55%     19.94s 39.33%  github.com/aws/smithy-go/middleware.decoratedFinalizeHandler.HandleFinalize (partial-inline)
+     0.04s 0.079%  0.63%     19.94s 39.33%  github.com/aws/smithy-go/transport/http.(*InterceptBeforeRetryLoop).HandleFinalize
+     0.16s  0.32%  0.95%     19.90s 39.25%  github.com/aws/aws-sdk-go-v2/aws/retry.(*Attempt).HandleFinalize
+     0.01s  0.02%  0.97%     19.65s 38.76%  github.com/aws/aws-sdk-go-v2/service/sqs.(*setOperationInputMiddleware).HandleSerialize
+     0.03s 0.059%  1.03%     18.96s 37.40%  github.com/aws/smithy-go/middleware.(*SerializeStep).HandleMiddleware
+     0.09s  0.18%  1.20%     18.43s 36.35%  github.com/aws/aws-sdk-go-v2/service/sqs.(*Client).invokeOperation
+     0.13s  0.26%  1.46%     18.16s 35.82%  github.com/aws/aws-sdk-go-v2/aws/retry.(*Attempt).handleAttempt
+     0.05s 0.099%  1.56%     17.45s 34.42%  github.com/aws/smithy-go/transport/http.(*InterceptAttempt).HandleFinalize
+     0.07s  0.14%  1.70%     17.40s 34.32%  github.com/aws/aws-sdk-go-v2/service/sqs.(*resolveAuthSchemeMiddleware).HandleFinalize
+     0.02s 0.039%  1.74%     16.96s 33.45%  github.com/aws/smithy-go/middleware.decoratedInitializeHandler.HandleInitialize (partial-inline)
+     0.02s 0.039%  1.78%     16.95s 33.43%  github.com/aws/smithy-go/middleware.initializeWrapHandler.HandleInitialize
+     0.05s 0.099%  1.87%     16.65s 32.84%  github.com/aws/aws-sdk-go-v2/service/sqs.(*getIdentityMiddleware).HandleFinalize
+         0     0%  1.87%     16.45s 32.45%  sync.(*WaitGroup).Go.func1
+     0.10s   0.2%  2.07%     16.18s 31.91%  github.com/aws/aws-sdk-go-v2/service/sqs.(*resolveEndpointV2Middleware).HandleFinalize
+     0.03s 0.059%  2.13%     16.01s 31.58%  github.com/aws/smithy-go/middleware.(*InitializeStep).HandleMiddleware
+     0.02s 0.039%  2.17%     15.09s 29.76%  github.com/aws/aws-sdk-go-v2/service/sqs.(*disableHTTPSMiddleware).HandleFinalize
+     0.04s 0.079%  2.25%     15.07s 29.72%  github.com/aws/aws-sdk-go-v2/aws/signer/v4.(*ComputePayloadSHA256).HandleFinalize
+     0.02s 0.039%  2.29%     15.04s 29.66%  github.com/aws/smithy-go/middleware.(*Stack).HandleMiddleware
+     0.05s 0.099%  2.39%     14.59s 28.78%  github.com/aws/aws-sdk-go-v2/service/sqs.(*setLegacyContextSigningOptionsMiddleware).HandleFinalize
+     0.07s  0.14%  2.52%     14.47s 28.54%  github.com/aws/aws-sdk-go-v2/service/sqs.(*signRequestMiddleware).HandleFinalize
+     0.04s 0.079%  2.60%     11.54s 22.76%  main.main.func3
+     0.02s 0.039%  2.64%     11.13s 21.95%  github.com/aws/aws-sdk-go-v2/service/sqs.validateMessageChecksumMiddleware.HandleInitialize
+         0     0%  2.64%     11.13s 21.95%  main.main.func9
+     0.62s  1.22%  3.87%     10.78s 21.26%  runtime.mallocgc
+     0.01s  0.02%  3.89%     10.62s 20.95%  net/http.(*persistConn).writeLoop
+     0.04s 0.079%  3.96%     10.22s 20.16%  net/http.(*Request).write
+     0.01s  0.02%  3.98%      9.84s 19.41%  github.com/aws/smithy-go/middleware.finalizeWrapHandler.HandleFinalize
+     0.01s  0.02%  4.00%      9.83s 19.39%  github.com/aws/smithy-go/middleware.(*DeserializeStep).HandleMiddleware
+     0.04s 0.079%  4.08%      9.81s 19.35%  github.com/aws/smithy-go/middleware.decoratedDeserializeHandler.HandleDeserialize (partial-inline)
+         0     0%  4.08%      9.79s 19.31%  github.com/aws/aws-sdk-go-v2/aws/middleware.AddRawResponse.HandleDeserialize
+     0.05s 0.099%  4.18%      9.77s 19.27%  github.com/aws/aws-sdk-go-v2/aws/transport/http.(*ResponseErrorWrapper).HandleDeserialize
+     0.03s 0.059%  4.24%      9.72s 19.17%  github.com/aws/aws-sdk-go-v2/aws/middleware.(*RequestIDRetriever).HandleDeserialize
+     0.08s  0.16%  4.40%      9.43s 18.60%  github.com/aws/aws-sdk-go-v2/service/sqs.(*deserializeResponseMiddleware).HandleDeserialize
+     0.01s  0.02%  4.42%      8.59s 16.94%  runtime.systemstack
+     0.07s  0.14%  4.56%      7.57s 14.93%  github.com/aws/aws-sdk-go-v2/aws/middleware.RecordResponseTiming.HandleDeserialize
+         0     0%  4.56%      7.24s 14.28%  internal/poll.ignoringEINTRIO (inline)
+     0.01s  0.02%  4.58%      7.22s 14.24%  syscall.Syscall
+     7.17s 14.14% 18.72%      7.17s 14.14%  internal/runtime/syscall.Syscall6
+     0.01s  0.02% 18.74%      6.92s 13.65%  syscall.RawSyscall6
+     0.07s  0.14% 18.88%      6.74s 13.29%  github.com/aws/smithy-go/transport/http.(*RequestResponseLogger).HandleDeserialize
+     0.05s 0.099% 18.97%      6.65s 13.12%  github.com/aws/smithy-go/middleware.deserializeWrapHandler.HandleDeserialize
+     0.13s  0.26% 19.23%      6.60s 13.02%  github.com/aws/smithy-go/transport/http.ClientHandler.Handle
+     0.03s 0.059% 19.29%      6.32s 12.47%  net.(*conn).Write
+     0.02s 0.039% 19.33%      6.29s 12.41%  net.(*netFD).Write
+     0.01s  0.02% 19.35%      6.27s 12.37%  internal/poll.(*FD).Write
+         0     0% 19.35%      6.19s 12.21%  syscall.Write (inline)
+     0.01s  0.02% 19.37%      6.19s 12.21%  syscall.write
+         0     0% 19.37%      6.10s 12.03%  github.com/aws/aws-sdk-go-v2/service/sqs.(*Client).SendMessage
+     0.08s  0.16% 19.53%         6s 11.83%  net/http.(*persistConn).readLoop
+         0     0% 19.53%      5.99s 11.81%  github.com/aws/aws-sdk-go-v2/service/sqs.(*Client).ReceiveMessage
+         0     0% 19.53%      5.97s 11.78%  github.com/aws/aws-sdk-go-v2/service/sqs.(*validateOpReceiveMessage).HandleInitialize
+         0     0% 19.53%      5.91s 11.66%  main.main.func2
+         0     0% 19.53%      5.90s 11.64%  main.main.func10
+     0.02s 0.039% 19.57%      5.71s 11.26%  github.com/aws/aws-sdk-go-v2/service/sqs.(*Client).DeleteMessage
+         0     0% 19.57%      5.65s 11.14%  github.com/aws/aws-sdk-go-v2/service/sqs.(*setLongPollingContextMiddleware).HandleInitialize
+     0.04s 0.079% 19.64%      5.51s 10.87%  github.com/aws/aws-sdk-go-v2/service/sqs.(*validateOpSendMessage).HandleInitialize
+     0.45s  0.89% 20.53%      5.37s 10.59%  runtime.newobject
+     0.03s 0.059% 20.59%      5.25s 10.36%  github.com/aws/aws-sdk-go-v2/service/sqs.(*validateOpDeleteMessage).HandleInitialize
+     0.02s 0.039% 20.63%      4.46s  8.80%  github.com/aws/aws-sdk-go-v2/service/sqs.timeOperationMetric[go.shape.interface {}]
+     0.02s 0.039% 20.67%      4.45s  8.78%  net/http.(*Client).Do
+     0.01s  0.02% 20.69%      4.43s  8.74%  github.com/aws/aws-sdk-go-v2/service/sqs.(*signRequestMiddleware).HandleFinalize.func1
+     0.07s  0.14% 20.83%      4.43s  8.74%  net/http.(*Client).do
+     0.03s 0.059% 20.89%      4.42s  8.72%  github.com/aws/aws-sdk-go-v2/internal/auth/smithy.(*V4SignerAdapter).SignRequest
+         0     0% 20.89%      4.28s  8.44%  github.com/aws/aws-sdk-go-v2/aws/signer/v4.Signer.SignHTTP
+     0.06s  0.12% 21.01%      4.20s  8.28%  github.com/aws/aws-sdk-go-v2/aws/signer/v4.(*httpSigner).Build
+     0.59s  1.16% 22.17%      4.20s  8.28%  runtime.mallocgcSmallScanNoHeader
+     0.02s 0.039% 22.21%      4.08s  8.05%  bufio.(*Writer).Flush
+     0.04s 0.079% 22.29%      4.06s  8.01%  net/http.persistConnWriter.Write

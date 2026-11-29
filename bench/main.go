@@ -14,6 +14,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"runtime/pprof"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,14 +34,25 @@ func main() {
 	rate := flag.Int("rate", 100, "offered messages/sec")
 	seconds := flag.Int("seconds", 10, "measurement duration")
 	warmup := flag.Int("warmup", 2, "warmup duration, excluded from CSV")
-	workers := flag.Int("concurrency", 32, "concurrent producers and consumers")
+	workers := flag.Int("concurrency", 32, "concurrent producers and default consumer count")
+	consumers := flag.Int("consumers", 0, "independent consumer count (defaults to concurrency)")
 	size := flag.Int("size", 1024, "payload bytes")
 	output := flag.String("output", "samples.csv", "raw sample path")
 	group := flag.Int("batch-size", 1, "maximum messages per publish and receive window (1 to 10)")
 	queueType := flag.String("queue-type", "classic", "AMQP queue type")
 	unlimited := flag.Bool("unlimited", false, "run one publisher and one consumer for the configured duration, recording completed calls/sec")
 	probe := flag.String("probe-file", "", "measure 4 KiB write and fsync on this fixture path")
+	cpuProfile := flag.String("cpu-profile", "", "write a Go CPU profile of the fixed-rate workload")
+	workersGroup := flag.Int("receive-batch", 0, "receive batch or prefetch, defaults to publish batch size")
+	individualDeletes := flag.Bool("individual-deletes", false, "delete each SQS receipt separately after a batched receive")
+	meterFile := flag.String("http-meter", "", "record SQS call counts and time to response headers")
 	flag.Parse()
+	if *consumers == 0 {
+		*consumers = *workers
+	}
+	if *workersGroup == 0 {
+		*workersGroup = *group
+	}
 	if *probe != "" {
 		f, err := os.OpenFile(*probe, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if err != nil {
@@ -64,7 +76,7 @@ func main() {
 		}
 		return
 	}
-	if *group < 1 || *group > 10 || *rate < 1 || *seconds < 1 || *workers < 1 || *size < 12 {
+	if *workersGroup < 1 || *workersGroup > 10 || *group < 1 || *group > 10 || *rate < 1 || *seconds < 1 || *workers < 1 || *consumers < 1 || *size < 12 {
 		log.Fatal("invalid benchmark parameters")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(*warmup+*seconds)*time.Second+90*time.Second)
@@ -73,13 +85,19 @@ func main() {
 	var senders []sender
 	var receivers []receiver
 	var cleanup func()
+	var meter *httpMeter
 	switch *kind {
 	case "sqs":
 		// Explicit endpoint and fixture keys: this harness cannot accidentally use an AWS account.
 		transport := http.DefaultTransport.(*http.Transport).Clone()
-		transport.MaxIdleConns = 4 * (*workers)
-		transport.MaxIdleConnsPerHost = 4 * (*workers)
-		client := sqs.New(sqs.Options{Region: "us-east-1", BaseEndpoint: endpoint, Credentials: credentials.NewStaticCredentialsProvider("bench", "bench-secret", ""), RetryMaxAttempts: 1, HTTPClient: &http.Client{Transport: transport}})
+		transport.MaxIdleConns = 2 * (*workers + *consumers)
+		transport.MaxIdleConnsPerHost = 2 * (*workers + *consumers)
+		var wire http.RoundTripper = transport
+		if *meterFile != "" {
+			meter = &httpMeter{base: transport}
+			wire = meter
+		}
+		client := sqs.New(sqs.Options{Region: "us-east-1", BaseEndpoint: endpoint, Credentials: credentials.NewStaticCredentialsProvider("bench", "bench-secret", ""), RetryMaxAttempts: 1, HTTPClient: &http.Client{Transport: wire}})
 		q, e := client.CreateQueue(ctx, &sqs.CreateQueueInput{QueueName: &name})
 		if e != nil {
 			log.Fatal(e)
@@ -107,13 +125,15 @@ func main() {
 				_, e := client.SendMessage(c, &sqs.SendMessageInput{QueueUrl: q.QueueUrl, MessageBody: &b})
 				return e
 			})
+		}
+		for i := 0; i < *consumers; i++ {
 			receivers = append(receivers, func(c context.Context, receive func(string) func()) error {
 				for c.Err() == nil {
-					r, e := client.ReceiveMessage(c, &sqs.ReceiveMessageInput{QueueUrl: q.QueueUrl, WaitTimeSeconds: 1, MaxNumberOfMessages: int32(*group)})
+					r, e := client.ReceiveMessage(c, &sqs.ReceiveMessageInput{QueueUrl: q.QueueUrl, WaitTimeSeconds: 1, MaxNumberOfMessages: int32(*workersGroup)})
 					if e != nil {
 						return e
 					}
-					if *group > 1 && len(r.Messages) > 0 {
+					if *workersGroup > 1 && !*individualDeletes && len(r.Messages) > 0 {
 						entries := make([]types.DeleteMessageBatchRequestEntry, len(r.Messages))
 						done := make([]func(), len(r.Messages))
 						for i, m := range r.Messages {
@@ -132,8 +152,20 @@ func main() {
 						}
 						continue
 					}
-					for _, m := range r.Messages {
-						ack := receive(aws.ToString(m.Body))
+					var arrived []func()
+					if *individualDeletes && *workersGroup > 1 {
+						arrived = make([]func(), len(r.Messages))
+						for i, m := range r.Messages {
+							arrived[i] = receive(aws.ToString(m.Body))
+						}
+					}
+					for i, m := range r.Messages {
+						var ack func()
+						if arrived != nil {
+							ack = arrived[i]
+						} else {
+							ack = receive(aws.ToString(m.Body))
+						}
 						_, e = client.DeleteMessage(c, &sqs.DeleteMessageInput{QueueUrl: q.QueueUrl, ReceiptHandle: m.ReceiptHandle})
 						if e != nil {
 							return e
@@ -186,11 +218,13 @@ func main() {
 				}
 				return nil
 			})
+		}
+		for i := 0; i < *consumers; i++ {
 			sub, e := conn.Channel()
 			if e != nil {
 				log.Fatal(e)
 			}
-			if e = sub.Qos(*group, 0, false); e != nil {
+			if e = sub.Qos(*workersGroup, 0, false); e != nil {
 				log.Fatal(e)
 			}
 			deliveries, e := sub.Consume(name, "", false, false, false, false, nil)
@@ -220,11 +254,22 @@ func main() {
 	}
 	defer cleanup()
 	if *unlimited {
-		if *workers != 1 || *group != 1 {
+		if *workers != 1 || *consumers != 1 || *group != 1 || *workersGroup != 1 {
 			log.Fatal("unlimited workload requires one publisher and one consumer")
 		}
 		throughput(ctx, senders[0], receivers[0], time.Duration(*seconds)*time.Second, *size)
 		return
+	}
+	var profile *os.File
+	if *cpuProfile != "" {
+		var err error
+		profile, err = os.Create(*cpuProfile)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err = pprof.StartCPUProfile(profile); err != nil {
+			log.Fatal(err)
+		}
 	}
 	count := *rate * (*warmup + *seconds)
 	samples := make([]row, count)
@@ -309,6 +354,17 @@ func main() {
 	}
 	cancel()
 	subs.Wait()
+	if meter != nil {
+		if err := meter.save(*meterFile); err != nil {
+			log.Fatal(err)
+		}
+	}
+	if profile != nil {
+		pprof.StopCPUProfile()
+		if err := profile.Close(); err != nil {
+			log.Fatal(err)
+		}
+	}
 	f, e := os.Create(*output)
 	if e != nil {
 		log.Fatal(e)

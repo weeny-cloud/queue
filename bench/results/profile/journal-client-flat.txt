@@ -1,0 +1,89 @@
+File: queue-bench
+Build ID: e1a6f7945520bbe7441d4f64030a08859f2b46f8
+Type: cpu
+Time: 2026-11-29 08:12:56 GMT
+Duration: 33.67s, Total samples = 50.70s (150.57%)
+Showing nodes accounting for 29.53s, 58.24% of 50.70s total
+Dropped 865 nodes (cum <= 0.25s)
+Showing top 80 nodes out of 310
+      flat  flat%   sum%        cum   cum%
+     7.17s 14.14% 14.14%      7.17s 14.14%  internal/runtime/syscall.Syscall6
+     1.41s  2.78% 16.92%      1.41s  2.78%  runtime.nextFreeFast (inline)
+        1s  1.97% 18.90%      2.98s  5.88%  runtime.scanobject
+     0.96s  1.89% 20.79%      0.96s  1.89%  runtime.memmove
+     0.81s  1.60% 22.39%      0.81s  1.60%  runtime.memclrNoHeapPointers
+     0.76s  1.50% 23.89%      1.23s  2.43%  runtime.findObject
+     0.75s  1.48% 25.36%      0.76s  1.50%  context.value
+     0.62s  1.22% 26.59%      0.67s  1.32%  runtime.(*mspan).writeHeapBitsSmall
+     0.62s  1.22% 27.81%     10.78s 21.26%  runtime.mallocgc
+     0.59s  1.16% 28.97%      4.20s  8.28%  runtime.mallocgcSmallScanNoHeader
+     0.58s  1.14% 30.12%      1.53s  3.02%  runtime.selectgo
+     0.57s  1.12% 31.24%      0.57s  1.12%  aeshashbody
+     0.56s  1.10% 32.35%      0.56s  1.10%  runtime.duffcopy
+     0.55s  1.08% 33.43%      0.55s  1.08%  runtime.(*mspan).base (inline)
+     0.55s  1.08% 34.52%      0.96s  1.89%  runtime.scanblock
+     0.53s  1.05% 35.56%      0.70s  1.38%  runtime.step
+     0.47s  0.93% 36.49%      0.47s  0.93%  crypto/internal/fips140/sha256.blockSHANI
+     0.46s  0.91% 37.40%      1.44s  2.84%  runtime.pcvalue
+     0.45s  0.89% 38.28%      5.37s 10.59%  runtime.newobject
+     0.44s  0.87% 39.15%      0.50s  0.99%  runtime.(*gcBits).bitp (inline)
+     0.39s  0.77% 39.92%      0.39s  0.77%  crypto/md5.block
+     0.36s  0.71% 40.63%      0.57s  1.12%  internal/runtime/maps.(*Iter).Next
+     0.35s  0.69% 41.32%      0.63s  1.24%  internal/runtime/maps.(*Map).getWithoutKeySmallFastStr
+     0.35s  0.69% 42.01%      0.35s  0.69%  runtime.nanotime
+     0.35s  0.69% 42.70%      0.37s  0.73%  runtime.spanOf (inline)
+     0.32s  0.63% 43.33%      0.32s  0.63%  runtime.unlock2
+     0.31s  0.61% 43.94%      0.47s  0.93%  runtime.(*spanSet).push
+     0.31s  0.61% 44.56%      0.31s  0.61%  runtime.acquirem (inline)
+     0.30s  0.59% 45.15%      0.30s  0.59%  internal/runtime/atomic.(*Uint32).CompareAndSwap (inline)
+     0.30s  0.59% 45.74%      0.92s  1.81%  runtime.(*unwinder).resolveInternal
+     0.30s  0.59% 46.33%      0.40s  0.79%  runtime.lock2
+     0.30s  0.59% 46.92%      0.30s  0.59%  time.runtimeNow
+     0.27s  0.53% 47.46%      0.29s  0.57%  internal/sync.(*Mutex).Lock (inline)
+     0.22s  0.43% 47.89%      1.52s  3.00%  runtime.mallocgcSmallNoscan
+     0.19s  0.37% 48.26%      1.09s  2.15%  runtime.(*stkframe).getStackMap
+     0.19s  0.37% 48.64%      0.96s  1.89%  runtime.greyobject
+     0.18s  0.36% 48.99%      1.52s  3.00%  net/http.(*persistConn).roundTrip
+     0.18s  0.36% 49.35%      0.31s  0.61%  runtime.chanrecv
+     0.18s  0.36% 49.70%      0.36s  0.71%  runtime.sellock
+     0.17s  0.34% 50.04%      0.33s  0.65%  github.com/aws/smithy-go/transport/http/protocol/internal/json.(*parser).Next
+     0.17s  0.34% 50.37%      0.73s  1.44%  runtime.wbBufFlush1
+     0.16s  0.32% 50.69%     19.90s 39.25%  github.com/aws/aws-sdk-go-v2/aws/retry.(*Attempt).HandleFinalize
+     0.16s  0.32% 51.01%      1.09s  2.15%  net/http.Header.writeSubset
+     0.16s  0.32% 51.32%      0.41s  0.81%  runtime.concatstrings
+     0.16s  0.32% 51.64%      0.42s  0.83%  strings.ToLower
+     0.15s   0.3% 51.93%      0.61s  1.20%  sync.(*Pool).Get
+     0.15s   0.3% 52.23%      0.35s  0.69%  time.parse
+     0.13s  0.26% 52.49%     18.16s 35.82%  github.com/aws/aws-sdk-go-v2/aws/retry.(*Attempt).handleAttempt
+     0.13s  0.26% 52.74%      6.60s 13.02%  github.com/aws/smithy-go/transport/http.ClientHandler.Handle
+     0.13s  0.26% 53.00%      3.47s  6.84%  runtime.gcDrainN
+     0.13s  0.26% 53.25%      1.04s  2.05%  runtime.mapassign_faststr
+     0.12s  0.24% 53.49%      0.54s  1.07%  fmt.(*pp).doPrintf
+     0.12s  0.24% 53.73%      0.53s  1.05%  runtime.mapaccess1_faststr
+     0.12s  0.24% 53.96%      0.74s  1.46%  strings.(*Builder).WriteString (inline)
+     0.11s  0.22% 54.18%      0.31s  0.61%  crypto/internal/fips140/hmac.New[go.shape.interface { BlockSize int; Reset; Size int; Sum []uint8; Write  }]
+     0.11s  0.22% 54.40%      1.35s  2.66%  runtime.(*mcache).refill
+     0.11s  0.22% 54.62%      0.86s  1.70%  runtime.growslice
+     0.10s   0.2% 54.81%     16.18s 31.91%  github.com/aws/aws-sdk-go-v2/service/sqs.(*resolveEndpointV2Middleware).HandleFinalize
+     0.09s  0.18% 54.99%     18.43s 36.35%  github.com/aws/aws-sdk-go-v2/service/sqs.(*Client).invokeOperation
+     0.09s  0.18% 55.17%      3.02s  5.96%  io.copyBuffer
+     0.09s  0.18% 55.35%      3.85s  7.59%  net/http.(*Transport).roundTrip
+     0.09s  0.18% 55.52%      0.72s  1.42%  net/http.(*Transport).tryPutIdleConn
+     0.09s  0.18% 55.70%      1.41s  2.78%  net/http.Header.Clone (inline)
+     0.09s  0.18% 55.88%      0.50s  0.99%  net/http.Header.sortedKeyValues
+     0.09s  0.18% 56.06%      0.49s  0.97%  runtime.chansend
+     0.08s  0.16% 56.21%      9.43s 18.60%  github.com/aws/aws-sdk-go-v2/service/sqs.(*deserializeResponseMiddleware).HandleDeserialize
+     0.08s  0.16% 56.37%      0.32s  0.63%  internal/runtime/maps.(*Iter).Init
+     0.08s  0.16% 56.53%         6s 11.83%  net/http.(*persistConn).readLoop
+     0.08s  0.16% 56.69%      0.41s  0.81%  runtime.(*sweepLocked).sweep
+     0.08s  0.16% 56.84%      0.36s  0.71%  runtime.bulkBarrierPreWrite
+     0.08s  0.16% 57.00%      3.72s  7.34%  runtime.markroot
+     0.07s  0.14% 57.14%      0.88s  1.74%  context.(*valueCtx).Value
+     0.07s  0.14% 57.28%      7.57s 14.93%  github.com/aws/aws-sdk-go-v2/aws/middleware.RecordResponseTiming.HandleDeserialize
+     0.07s  0.14% 57.42%      1.91s  3.77%  github.com/aws/aws-sdk-go-v2/aws/signer/v4.(*httpSigner).buildCanonicalHeaders
+     0.07s  0.14% 57.55%     17.40s 34.32%  github.com/aws/aws-sdk-go-v2/service/sqs.(*resolveAuthSchemeMiddleware).HandleFinalize
+     0.07s  0.14% 57.69%     14.47s 28.54%  github.com/aws/aws-sdk-go-v2/service/sqs.(*signRequestMiddleware).HandleFinalize
+     0.07s  0.14% 57.83%      6.74s 13.29%  github.com/aws/smithy-go/transport/http.(*RequestResponseLogger).HandleDeserialize
+     0.07s  0.14% 57.97%      4.43s  8.74%  net/http.(*Client).do
+     0.07s  0.14% 58.11%      0.62s  1.22%  net/http.(*Transport).queueForIdleConn
+     0.07s  0.14% 58.24%      0.36s  0.71%  net/textproto.MIMEHeader.Get

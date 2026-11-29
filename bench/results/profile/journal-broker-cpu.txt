@@ -1,0 +1,47 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 772 of event 'cpu-clock'
+# Event count (approx.): 7958762616
+#
+# Overhead Shared Object Symbol IPC [IPC Coverage]
+#
+10.88% [kernel.kallsyms] [k] finish_task_switch.isra.0
+4.15% [kernel.kallsyms] [k] _raw_spin_unlock_irqrestore
+2.33% libc.so.6 [.] malloc
+1.81% libc.so.6 [.] cfree
+1.30% [kernel.kallsyms] [k] irqentry_exit
+1.30% wq [.] sha2::sha256::x86::digest_blocks
+1.04% libc.so.6 [.] realloc
+1.04% wq [.] <http::header::name::HdrName>::from_bytes::<<&str as http::header::map::as_header_name::Sealed>::find<http::header::value::HeaderValue>::{closure#0}, core::option::Option<(usize, usize)>>
+1.04% wq [.] md5::compress::soft::compress
+0.91% [kernel.kallsyms] [k] rep_movs_alternative
+0.91% [vdso] [.] 0x000000000000099a
+0.91% wq [.] <hyper::proto::h1::role::Server as hyper::proto::h1::Http1Transaction>::parse
+0.78% wq [.] <weeny_queue::auth::Credentials>::verify
+0.78% wq [.] weeny_queue::api::prepare_message
+0.65% [kernel.kallsyms] [k] __nf_conntrack_find_get
+0.65% libc.so.6 [.] 0x00000000000a9be3
+0.65% libc.so.6 [.] 0x00000000000a9cbd
+0.65% libc.so.6 [.] 0x00000000000ab3ed
+0.65% wq [.] alloc::fmt::format::format_inner
+0.65% wq [.] bytes::bytes_mut::shared_v_clone
+0.65% wq [.] serde_json::ser::format_escaped_str::<&mut <serde_json::value::Value as core::fmt::Display>::fmt::WriterFormatter, serde_json::ser::CompactFormatter>
+0.52% [kernel.kallsyms] [k] __pi_memset
+0.52% [kernel.kallsyms] [k] perf_syscall_enter
+0.52% [kernel.kallsyms] [k] tcp_sendmsg_locked
+0.52% libc.so.6 [.] epoll_wait
+0.52% libc.so.6 [.] 0x00000000001a1640
+0.52% wq [.] <hyper::proto::h1::dispatch::Dispatcher<hyper::proto::h1::dispatch::Server<hyper_util::service::glue::TowerToHyperService<tower::util::map_request::MapRequest<axum::routing::Router, axum::serve::handle_connection<tokio::net::tcp::listener::TcpListener, axum::routing::Router, axum::routing::Router>::{closure#0}::{closure#2}>>, hyper::body::incoming::Incoming>, axum_core::body::Body, hyper_util::common::rewind::Rewind<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>>, hyper::proto::h1::role::Server>>::poll_catch
+0.52% wq [.] <serde_json::value::Value as serde_core::ser::Serialize>::serialize::<&mut serde_json::ser::Serializer<&mut <serde_json::value::Value as core::fmt::Display>::fmt::WriterFormatter>>
+0.52% wq [.] <tokio::sync::mpsc::list::Tx<weeny_queue::Job>>::push
+0.52% wq [.] <weeny_queue::handle as axum::handler::Handler<(axum_core::extract::private::ViaRequest, axum::extract::state::State<weeny_queue::Server>, http::uri::Uri, http::header::map::HeaderMap, bytes::bytes::Bytes), weeny_queue::Server>>::call::{closure#0}
+0.52% wq [.] <weeny_queue::journal::Journal>::single
+0.52% wq [.] http::header::name::parse_hdr
+0.52% wq [.] httparse::parse_headers_iter_uninit
+0.52% wq [.] weeny_queue::writer
+#
+# (Cannot load tips.txt file, please install perf!)
+#

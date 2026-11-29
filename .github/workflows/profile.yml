@@ -1,0 +1,46 @@
+name: Profile queue brokers
+on:
+  workflow_dispatch:
+  push:
+    branches: [perf/trace-brokers]
+jobs:
+  profile:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[meter]') || contains(github.event.head_commit.message, '[worker-meter]') || contains(github.event.head_commit.message, '[paired-meter]') || contains(github.event.head_commit.message, '[stack-meter]')
+    strategy:
+      fail-fast: false
+      matrix:
+        workload: ${{ fromJSON(contains(github.event.head_commit.message, '[worker-meter]') && '["workers"]' || contains(github.event.head_commit.message, '[paired-meter]') && '["paired"]' || contains(github.event.head_commit.message, '[stack-meter]') && '["stacks"]' || '["paired","split","workers"]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: bench/go.mod
+          cache-dependency-path: bench/go.sum
+      - run: |
+          export RUSTFLAGS="-C force-frame-pointers=yes"
+          export CARGO_PROFILE_RELEASE_STRIP=false
+          export CARGO_PROFILE_RELEASE_DEBUG=1
+          cargo build --release --locked --no-default-features
+          cp target/release/weeny-queue target/queue-plain
+          cargo build --release --locked --no-default-features --features bench-trace
+          cp target/release/weeny-queue target/queue-traced
+          (cd bench && go build -o ../target/queue-bench .)
+          gcc -O2 -shared -fPIC -Wall -Werror bench/profile/io.c -o target/io.so -ldl
+      - run: |
+          perf_bin=$(find /usr/lib/linux-tools -name perf -type f 2>/dev/null | sort -V | tail -1) || true
+          args=()
+          case "$WORKLOAD" in split) args+=(--split-batches) ;; workers) args+=(--workers) ;; stacks) args+=(--stacks) ;; esac
+          sudo env "PATH=$PATH" "HOME=$RUNNER_TEMP" "BENCH_PERF=${perf_bin:-perf}" python3 bench/profile/run.py "$RUNNER_TEMP/queue-profile" "${args[@]}"
+        env:
+          WORKLOAD: ${{ matrix.workload }}
+      - if: always()
+        run: if [[ -d "$RUNNER_TEMP/queue-profile" ]]; then sudo chmod -R a+rX "$RUNNER_TEMP/queue-profile"; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: meter-${{ matrix.workload }}
+          path: ${{ runner.temp }}/queue-profile
