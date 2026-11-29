@@ -175,3 +175,75 @@ impl Credentials {
         signer.verify_slice(&sig).map_err(|_| denied())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Sign the fixture using the full canonical strings independently of the
+    // streaming verifier. The wire header deliberately contains extra spaces.
+    fn signed(stamp: &str, body: &[u8]) -> HeaderMap {
+        let date = &stamp[..8];
+        let scope = format!("{date}/us-east-1/sqs/aws4_request");
+        let names = "host;x-amz-date;x-amz-target;x-extra";
+        let hash = hex::encode(Sha256::digest(body));
+        let canonical = format!(
+            "POST\n/jobs\n\nhost:localhost\nx-amz-date:{stamp}\nx-amz-target:AmazonSQS.SendMessage\nx-extra:a b\n\n{names}\n{hash}"
+        );
+        let string_to_sign = format!(
+            "AWS4-HMAC-SHA256\n{stamp}\n{scope}\n{}",
+            hex::encode(Sha256::digest(canonical))
+        );
+        let mut key = b"AWS4fixture-secret".to_vec();
+        for part in scope.split('/') {
+            key = keyed(&key, part).finalize().into_bytes().to_vec();
+        }
+        let signature = hex::encode(keyed(&key, &string_to_sign).finalize().into_bytes());
+        let auth = format!(
+            "AWS4-HMAC-SHA256 Signature={signature}, Credential=fixture/{scope}, SignedHeaders={names}"
+        );
+        let mut h = HeaderMap::new();
+        for (name, value) in [
+            ("authorization", auth.as_str()),
+            ("host", "localhost"),
+            ("x-amz-date", stamp),
+            ("x-amz-target", "AmazonSQS.SendMessage"),
+            ("x-extra", " a   b "),
+            ("x-amz-content-sha256", &hash),
+        ] {
+            h.insert(name, value.parse().unwrap());
+        }
+        h
+    }
+
+    #[test]
+    fn signed_requests_verify_the_full_message_on_cache_hits() {
+        let credentials = Credentials::new(
+            "fixture".into(),
+            "fixture-secret".into(),
+            "us-east-1".into(),
+        );
+        let uri = Uri::from_static("/jobs");
+        let body = br#"{"MessageBody":"same second"}"#;
+        let stamp = Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
+        let mut h = signed(&stamp, body);
+        assert!(credentials.verify(&h, &uri, body).is_ok());
+        h.remove("x-amz-content-sha256");
+        assert!(credentials.verify(&h, &uri, body).is_ok());
+        assert!(credentials.verify(&h, &uri, b"changed").is_err());
+        assert!(
+            credentials
+                .verify(&h, &Uri::from_static("/other"), body)
+                .is_err()
+        );
+        h.insert("x-extra", "a c".parse().unwrap());
+        assert!(credentials.verify(&h, &uri, body).is_err());
+        let old = (Utc::now() - chrono::Duration::minutes(10))
+            .format("%Y%m%dT%H%M%SZ")
+            .to_string();
+        let expired = signed(&old, body);
+        for _ in 0..2 {
+            assert!(credentials.verify(&expired, &uri, body).is_err());
+        }
+    }
+}

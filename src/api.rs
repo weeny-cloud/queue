@@ -275,3 +275,35 @@ pub fn text<'a>(p: &'a Value, k: &str) -> Result<&'a str> {
     p[k].as_str()
         .ok_or_else(|| Error::bad("MissingParameter", format!("Missing {k}")))
 }
+
+#[cfg(test)]
+mod payload_tests {
+    use super::*;
+
+    #[test]
+    fn stored_messages_round_trip_with_the_existing_layout_and_filtered_checksums() {
+        let body = "hello 🌍\n";
+        let digest = md5hex(body.as_bytes());
+        let attrs = json!({
+            "user.id":{"DataType":"Number","StringValue":"42"},
+            "username":{"DataType":"String","StringValue":"x"}
+        });
+        let request = json!({"MessageBody":body, "MessageAttributes":attrs});
+        let (new, _, _) = prepare_message(&request, &defaults()).unwrap();
+        let existing = json!({"attrs":attrs, "body":body, "digest":digest});
+        let bytes = serde_json::to_vec(&existing).unwrap();
+        assert_eq!(serde_json::to_vec(&new).unwrap(), bytes);
+
+        let stored = serde_json::from_slice(&bytes).unwrap();
+        let selectors = json!({"MessageAttributeNames":["user.*"]});
+        let received = delivery(&selectors, stored, "id", "receipt", 1, 1, 1).unwrap();
+        let expected = json!({"user.id":attrs["user.id"]});
+        assert_eq!(received["Body"], body);
+        assert_eq!(received["MD5OfBody"], digest);
+        assert_eq!(received["MessageAttributes"], expected);
+        assert_eq!(
+            received["MD5OfMessageAttributes"],
+            attr_digest(&expected).unwrap().unwrap()
+        );
+    }
+}
