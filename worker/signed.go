@@ -115,7 +115,25 @@ func matchesMD5(body string, digest *string) bool {
 
 // Send returns the broker's message ID after verifying the body checksum.
 func (q *SignedQueue) Send(ctx context.Context, body string) (string, error) {
-	in := struct{ QueueUrl, MessageBody string }{q.queueURL, body}
+	return q.send(ctx, body, "", "")
+}
+
+// SendFIFO requires a group. Use an empty deduplication ID with a queue
+// configured for content-based deduplication.
+func (q *SignedQueue) SendFIFO(ctx context.Context, body, group, deduplicationID string) (string, error) {
+	if group == "" {
+		return "", fmt.Errorf("FIFO send requires a message group ID")
+	}
+	return q.send(ctx, body, group, deduplicationID)
+}
+
+func (q *SignedQueue) send(ctx context.Context, body, group, dedup string) (string, error) {
+	in := struct {
+		QueueUrl, MessageBody  string
+		MessageGroupId         string `json:",omitempty"`
+		MessageDeduplicationId string `json:",omitempty"`
+	}{q.queueURL, body, group, dedup}
+
 	var out struct {
 		MessageId        string
 		MD5OfMessageBody *string

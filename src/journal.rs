@@ -16,6 +16,11 @@ use std::{
 };
 use uuid::Uuid;
 
+#[path = "journal_fifo.rs"]
+mod fifo;
+#[path = "journal_redrive.rs"]
+mod redrive;
+
 const MAGIC: &[u8; 8] = b"WQLOG002";
 const HEADER: usize = 20;
 const MAX_FRAME: usize = 16 * 1024 * 1024;
@@ -31,6 +36,10 @@ struct JobState {
     count: i64,
     first: i64,
     receipt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fifo: Option<fifo::Message>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin: Option<u64>,
 }
 #[derive(Serialize, Deserialize)]
 enum Record {
@@ -42,6 +51,13 @@ enum Record {
     Move(u64, u64, i64, i64),
     Visibility(u64, i64),
     Delete(u64),
+    HighWater(u64),
+    Dedup(u64, (String, String), fifo::Confirmation),
+    FifoPut(u64, JobState, (String, String), fifo::Confirmation),
+    Attempt(u64, String, fifo::Attempt),
+    Relocate(u64, u64, JobState),
+    MoveTask(u64, redrive::Task),
+    Replay(u64, redrive::Task, u64, u64, JobState),
 }
 #[derive(Clone, Copy)]
 struct Location {
@@ -57,6 +73,7 @@ struct Queue {
     name: String,
     attrs: std::sync::Arc<Value>,
     ready: BTreeSet<(i64, u64)>,
+    fifo: Option<fifo::QueueState>,
 }
 #[derive(Default)]
 struct Index {
@@ -65,6 +82,7 @@ struct Index {
     jobs: HashMap<u64, Entry>,
     receipts: HashMap<String, u64>,
     expiry: BTreeSet<(i64, u64)>,
+    moves: BTreeMap<u64, std::collections::VecDeque<redrive::Task>>,
     next: u64,
     live_bytes: u64,
 }
@@ -76,13 +94,13 @@ impl Index {
     fn remove(&mut self, seq: u64) -> Option<Entry> {
         let entry = self.jobs.remove(&seq)?;
         let s = &entry.state;
-        self.queues
-            .get_mut(&s.queue)
-            .expect("queue")
-            .ready
-            .remove(&(s.ready, seq));
+        let queue = self.queues.get_mut(&s.queue).expect("queue");
+        queue.ready.remove(&(s.ready, seq));
         if let Some(h) = &s.receipt {
             self.receipts.remove(h);
+        }
+        if let Some(fifo) = &mut queue.fifo {
+            fifo.update(s, seq, &self.jobs, false);
         }
         self.expiry.remove(&(s.expires, seq));
         self.live_bytes -= entry.body.len as u64;
@@ -90,11 +108,11 @@ impl Index {
     }
     fn insert(&mut self, seq: u64, entry: Entry) {
         let s = &entry.state;
-        self.queues
-            .get_mut(&s.queue)
-            .expect("queue")
-            .ready
-            .insert((s.ready, seq));
+        let queue = self.queues.get_mut(&s.queue).expect("queue");
+        queue.ready.insert((s.ready, seq));
+        if let Some(fifo) = &mut queue.fifo {
+            fifo.update(s, seq, &self.jobs, true);
+        }
         self.expiry.insert((s.expires, seq));
         if let Some(h) = &s.receipt {
             self.receipts.insert(h.clone(), seq);
@@ -109,6 +127,8 @@ impl Index {
                 if let Some(q) = self.queues.get_mut(&id) {
                     let retention = attr(&attrs, "MessageRetentionPeriod");
                     let changed = retention != attr(&q.attrs, "MessageRetentionPeriod");
+                    let delay = attr(&attrs, "DelaySeconds");
+                    let reschedule = q.fifo.is_some() && delay != attr(&q.attrs, "DelaySeconds");
                     q.attrs = attrs.into();
                     if changed {
                         for &(_, seq) in &q.ready {
@@ -118,12 +138,26 @@ impl Index {
                             self.expiry.insert((s.expires, seq));
                         }
                     }
+                    if reschedule {
+                        let updates: Vec<_> = q
+                            .ready
+                            .iter()
+                            .filter_map(|(_, seq)| {
+                                let state = &self.jobs[seq].state;
+                                (state.count == 0).then_some((*seq, state.sent + 1000 * delay))
+                            })
+                            .collect();
+                        for (seq, ready) in updates {
+                            self.apply(Record::Visibility(seq, ready), body);
+                        }
+                    }
                 } else {
                     self.names.insert(name.clone(), id);
                     self.queues.insert(
                         id,
                         Queue {
                             name,
+                            fifo: api::is_fifo(&attrs).then(fifo::QueueState::default),
                             attrs: attrs.into(),
                             ready: BTreeSet::new(),
                         },
@@ -137,7 +171,12 @@ impl Index {
                 if matches!(event, Record::Drop(_)) {
                     let q = self.queues.remove(&id).unwrap();
                     self.names.remove(&q.name);
+                    self.moves.remove(&id);
                 }
+            }
+            Record::FifoPut(seq, state, key, ack) => {
+                self.apply(Record::Dedup(state.queue, key, ack), body);
+                self.apply(Record::Put(seq, state), body);
             }
             Record::Put(seq, state) => {
                 self.next = self.next.max(seq);
@@ -149,6 +188,7 @@ impl Index {
             Record::Move(seq, q, ready, expires) => {
                 let mut e = self.remove(seq).expect("message");
                 let s = &mut e.state;
+                s.origin = Some(s.queue);
                 s.queue = q;
                 s.ready = ready;
                 s.expires = expires;
@@ -157,7 +197,53 @@ impl Index {
                 s.receipt = None;
                 self.insert(seq, e);
             }
+            Record::Relocate(old, seq, state) => {
+                let e = self.remove(old).expect("message to move");
+                self.next = self.next.max(seq);
+                self.insert(
+                    seq,
+                    Entry {
+                        state,
+                        body: e.body,
+                    },
+                );
+            }
+            Record::MoveTask(q, task) => task.save(self.moves.entry(q).or_default()),
+            Record::Replay(q, task, old, seq, state) => {
+                self.apply(Record::Relocate(old, seq, state), body);
+                self.apply(Record::MoveTask(q, task), body);
+            }
+            Record::HighWater(next) => self.next = self.next.max(next),
+            Record::Dedup(q, key, value) => {
+                self.queues
+                    .get_mut(&q)
+                    .unwrap()
+                    .fifo
+                    .as_mut()
+                    .unwrap()
+                    .dedup
+                    .insert(key, value);
+            }
+            Record::Attempt(q, token, value) => {
+                self.queues
+                    .get_mut(&q)
+                    .unwrap()
+                    .fifo
+                    .as_mut()
+                    .unwrap()
+                    .attempts
+                    .insert(token, value);
+            }
             Record::Lease(seq, ready, count, first, receipt) => {
+                if self.jobs[&seq].state.fifo.is_some() {
+                    let mut entry = self.remove(seq).expect("leased FIFO message");
+                    entry.state.receipt = Some(receipt);
+                    entry.state.ready = ready;
+                    entry.state.count = count;
+                    entry.state.first = first;
+                    self.insert(seq, entry);
+                    return;
+                }
                 let s = &mut self.jobs.get_mut(&seq).expect("message").state;
                 let schedule = &mut self.queues.get_mut(&s.queue).unwrap().ready;
                 schedule.remove(&(s.ready, seq));
@@ -171,6 +257,12 @@ impl Index {
                 s.first = first;
             }
             Record::Visibility(seq, ready) => {
+                if self.jobs[&seq].state.fifo.is_some() {
+                    let mut entry = self.remove(seq).expect("visible FIFO message");
+                    entry.state.ready = ready;
+                    self.insert(seq, entry);
+                    return;
+                }
                 let s = &mut self.jobs.get_mut(&seq).expect("message").state;
                 let schedule = &mut self.queues.get_mut(&s.queue).unwrap().ready;
                 schedule.remove(&(s.ready, seq));
@@ -212,6 +304,8 @@ pub struct Journal {
     index: Index,
     end: u64,
     pending: Vec<u8>,
+    #[cfg(feature = "cluster")]
+    request_nonce: Option<(u128, u64)>,
 }
 impl Journal {
     pub fn open(dir: &Path) -> Result<Self> {
@@ -224,6 +318,9 @@ impl Journal {
             .open(dir.join("writer.lock"))?;
         lock.try_lock_exclusive()
             .map_err(|_| Error::invalid("Data directory already in use"))?;
+        if dir.join("raft.identity").exists() {
+            return Err(Error::invalid("This is a cluster data directory"));
+        }
         if dir.join("queue.sqlite3").exists() {
             return Err(Error::invalid("This directory contains a SQLite queue"));
         }
@@ -253,6 +350,8 @@ impl Journal {
             index: Index::default(),
             end: 0,
             pending: Vec::new(),
+            #[cfg(feature = "cluster")]
+            request_nonce: None,
         };
         store.recover()?;
         // A power loss before rename leaves the old journal authoritative.
@@ -357,15 +456,15 @@ impl Journal {
         self.file.sync_data()?;
         self.recover()
     }
-    pub fn maintain(&mut self, now: i64) -> Result<()> {
-        // Expiry is derived from wall time. Record removals, so a retention change
-        // or a later replay cannot resurrect messages that have already expired.
-        while let Some(&(time, seq)) = self.index.expiry.first() {
-            if time > now {
-                break;
+    pub fn maintain(&mut self, now: i64) -> Result<bool> {
+        self.expire(now)?;
+        for q in self.index.queues.values_mut() {
+            if let Some(fifo) = q.fifo.as_mut() {
+                fifo.dedup.retain(|_, a| a.expires > now);
+                fifo.attempts.retain(|_, a| a.expires > now);
             }
-            self.record(Record::Delete(seq), &[])?;
         }
+        let moved = self.advance_moves(now)?;
         self.flush()?;
         if self.end > COMPACT_AT
             && self.end
@@ -374,6 +473,16 @@ impl Journal {
                     + self.index.queues.len() as u64 * 256)
         {
             timed!(COMPACT, self.compact())?;
+        }
+        Ok(moved)
+    }
+    fn expire(&mut self, now: i64) -> Result<()> {
+        // Store expiry so a retention change after restart cannot resurrect a job.
+        while let Some(&(time, seq)) = self.index.expiry.first() {
+            if time > now {
+                break;
+            }
+            self.record(Record::Delete(seq), &[])?;
         }
         Ok(())
     }
@@ -389,7 +498,7 @@ impl Journal {
         {
             let mut out = BufWriter::new(&mut next);
             out.write_all(MAGIC)?;
-            let mut off = 8;
+            let mut off = frame(&mut out, 8, &Record::HighWater(self.index.next), &[])?.offset;
             for (id, q) in &self.index.queues {
                 off = frame(
                     &mut out,
@@ -398,6 +507,31 @@ impl Journal {
                     &[],
                 )?
                 .offset;
+                if let Some(fifo) = &q.fifo {
+                    for (key, value) in &fifo.dedup {
+                        off = frame(
+                            &mut out,
+                            off,
+                            &Record::Dedup(*id, key.clone(), value.clone()),
+                            &[],
+                        )?
+                        .offset;
+                    }
+                    for (token, attempt) in &fifo.attempts {
+                        off = frame(
+                            &mut out,
+                            off,
+                            &Record::Attempt(*id, token.clone(), attempt.clone()),
+                            &[],
+                        )?
+                        .offset;
+                    }
+                }
+            }
+            for (&q, tasks) in &self.index.moves {
+                for task in tasks.iter().rev() {
+                    off = frame(&mut out, off, &Record::MoveTask(q, task.clone()), &[])?.offset;
+                }
             }
             for (&id, e) in &self.index.jobs {
                 let b = self.read(e.body)?;
@@ -424,6 +558,56 @@ impl Journal {
         File::open(&self.dir)?.sync_all()?;
         Ok(())
     }
+    fn new_id(&mut self) -> String {
+        #[cfg(feature = "cluster")]
+        if let Some((nonce, offset)) = self.request_nonce.as_mut() {
+            use sha2::{Digest, Sha256};
+            *offset += 1;
+            let mut hash = Sha256::new();
+            hash.update(nonce.to_be_bytes());
+            hash.update(offset.to_be_bytes());
+            let digest = hash.finalize();
+            let mut bytes: [u8; 16] = digest[..16].try_into().unwrap();
+            bytes[6] = (bytes[6] & 15) | 0x40;
+            bytes[8] = (bytes[8] & 63) | 0x80;
+            return Uuid::from_bytes(bytes).to_string();
+        }
+        Uuid::new_v4().to_string()
+    }
+
+    #[cfg(feature = "cluster")]
+    pub(crate) fn apply_request(
+        &mut self,
+        ctx: &Context,
+        op: &str,
+        args: &Value,
+        now: i64,
+        nonce: u128,
+    ) -> Result<Value> {
+        self.request_nonce = Some((nonce, 0));
+        let answer = if op == "_maintenance" {
+            self.maintain(now).map(|moved| {
+                if moved {
+                    json!({"_notify":true})
+                } else {
+                    json!({})
+                }
+            })
+        } else {
+            self.run(ctx, op, args, now)
+        };
+        self.request_nonce = None;
+        self.append_pending()?;
+        answer
+    }
+
+    #[cfg(feature = "cluster")]
+    pub(crate) fn export(&mut self, mut out: impl Write) -> Result<()> {
+        self.compact()?;
+        let mut source = File::open(self.dir.join("queue.journal"))?;
+        std::io::copy(&mut source, &mut out)?;
+        Ok(())
+    }
     pub fn run(&mut self, ctx: &Context, op: &str, p: &Value, now: i64) -> Result<Value> {
         if op == "_maintenance" {
             return Ok(json!({}));
@@ -446,6 +630,12 @@ impl Journal {
             }
             return Ok(out);
         }
+        if matches!(
+            op,
+            "StartMessageMoveTask" | "ListMessageMoveTasks" | "CancelMessageMoveTask"
+        ) {
+            return self.redrive(ctx, op, p, now);
+        }
         let name = api::queue_name(op, p)?;
         let missing = || {
             Error::bad(
@@ -458,9 +648,13 @@ impl Journal {
                 return Err(Error::invalid("Queue tags unsupported"));
             }
             let mut attrs = defaults();
-            ctx.apply_attrs(&mut attrs, &p["Attributes"], name, |n| {
-                self.index.names.get(n).map(|_| ()).ok_or_else(missing)
-            })?;
+            let common = fifo::queue_attrs(&mut attrs, &p["Attributes"], name, true)?;
+            if name.ends_with(".fifo") && !api::is_fifo(&attrs) {
+                return Err(Error::invalid(
+                    "Set FifoQueue=true when creating a .fifo queue",
+                ));
+            }
+            self.apply_attributes(ctx, &mut attrs, &common, name)?;
             if let Some(q) = self.index.names.get(name) {
                 if *self.index.queues[q].attrs != attrs {
                     return Err(Error::bad(
@@ -491,9 +685,8 @@ impl Journal {
             }
             "SetQueueAttributes" => {
                 let mut attrs = (*a).clone();
-                ctx.apply_attrs(&mut attrs, &p["Attributes"], name, |n| {
-                    self.index.names.get(n).map(|_| ()).ok_or_else(missing)
-                })?;
+                let common = fifo::queue_attrs(&mut attrs, &p["Attributes"], name, false)?;
+                self.apply_attributes(ctx, &mut attrs, &common, name)?;
                 self.record(Record::Queue(q, name.into(), attrs), &[])?;
                 Ok(json!({}))
             }
@@ -553,29 +746,81 @@ impl Journal {
             )),
         }
     }
+    fn apply_attributes(
+        &self,
+        ctx: &Context,
+        attrs: &mut Value,
+        common: &Value,
+        name: &str,
+    ) -> Result<()> {
+        ctx.apply_attrs(attrs, common, name, |target| {
+            let id = self
+                .index
+                .names
+                .get(target)
+                .ok_or_else(|| Error::invalid("Dead-letter queue does not exist"))?;
+            if self.index.queues[id].fifo.is_some() != name.ends_with(".fifo") {
+                return Err(Error::invalid("Dead-letter queue must have the same type"));
+            }
+            Ok(())
+        })
+    }
     fn single(&mut self, q: u64, a: &Value, op: &str, p: &Value, now: i64) -> Result<Value> {
         if op == "SendMessage" {
             let (payload, md5, delay) = api::prepare_message(p, a)?;
-            let id = Uuid::new_v4().to_string();
+            let fifo = self.index.queues[&q].fifo.as_ref();
+            let meta = fifo
+                .map(|_| fifo::message(p, a, p["MessageBody"].as_str().expect("prepared body")))
+                .transpose()?;
+            let dedup_key = meta.as_ref().map(|m| {
+                let scope = if a["DeduplicationScope"] == "messageGroup" {
+                    m.group.clone()
+                } else {
+                    String::new()
+                };
+                (scope, m.dedup.clone())
+            });
+            let saved = dedup_key
+                .as_ref()
+                .and_then(|k| fifo.and_then(|fifo| fifo.dedup.get(k)))
+                .filter(|ack| ack.expires > now);
+            let (id, seq, duplicate) = match saved {
+                Some(ack) => (ack.id.clone(), ack.seq, true),
+                None => (self.new_id(), self.index.allocate(), false),
+            };
             let mut out = json!({"MessageId":id,"MD5OfMessageBody":payload.digest});
             if let Some(md5) = md5 {
                 out["MD5OfMessageAttributes"] = json!(md5);
             }
-            let state = JobState {
-                queue: q,
-                id,
-                sent: now,
-                ready: now + 1000 * delay,
-                expires: now + 1000 * attr(a, "MessageRetentionPeriod"),
-                count: 0,
-                first: 0,
-                receipt: None,
-            };
-            let seq = self.index.allocate();
-            self.record(
-                Record::Put(seq, state),
-                &serde_json::to_vec(&payload).map_err(Error::internal)?,
-            )?;
+            if dedup_key.is_some() {
+                out["SequenceNumber"] = json!(seq.to_string());
+            }
+            if !duplicate {
+                let state = JobState {
+                    queue: q,
+                    id,
+                    sent: now,
+                    ready: now + 1000 * delay,
+                    expires: now + 1000 * attr(a, "MessageRetentionPeriod"),
+                    count: 0,
+                    first: 0,
+                    receipt: None,
+                    fifo: meta,
+                    origin: None,
+                };
+                let put = match dedup_key {
+                    Some(key) => {
+                        let ack = fifo::Confirmation {
+                            expires: now + fifo::DEDUP_WINDOW,
+                            seq,
+                            id: state.id.clone(),
+                        };
+                        Record::FifoPut(seq, state, key, ack)
+                    }
+                    None => Record::Put(seq, state),
+                };
+                self.record(put, &serde_json::to_vec(&payload).map_err(Error::internal)?)?;
+            }
             return Ok(out);
         }
         let h = text(p, "ReceiptHandle")?;
@@ -629,15 +874,44 @@ impl Journal {
             .map(serde_json::from_str::<Value>)
             .transpose()
             .map_err(Error::internal)?;
-        let ids: Vec<_> = self.index.queues[&q]
-            .ready
-            .iter()
-            .take_while(|(t, _)| *t <= now)
-            .filter(|(_, id)| self.index.jobs[id].state.expires > now)
-            .take(max)
-            .map(|(_, id)| *id)
-            .collect();
+        let is_fifo = self.index.queues[&q].fifo.is_some();
+        if is_fifo {
+            self.expire(now)?;
+        }
+        let attempt = match p.get("ReceiveRequestAttemptId") {
+            None => None,
+            Some(_) if is_fifo => Some(api::fifo_token(p, "ReceiveRequestAttemptId")?),
+            Some(_) => {
+                return Err(Error::invalid(
+                    "ReceiveRequestAttemptId requires a FIFO queue",
+                ));
+            }
+        };
+        if let Some(token) = attempt
+            && let Some(previous) = self.index.queues[&q]
+                .fifo
+                .as_ref()
+                .unwrap()
+                .attempts
+                .get(token)
+            && previous.expires > now
+        {
+            return self.retry_receive(q, p, token, previous.clone(), vis, now);
+        }
+        let ids: Vec<_> = if let Some(fifo) = &self.index.queues[&q].fifo {
+            fifo.receive(&self.index.jobs, max, now)
+        } else {
+            self.index.queues[&q]
+                .ready
+                .iter()
+                .take_while(|(t, _)| *t <= now)
+                .filter(|(_, id)| self.index.jobs[id].state.expires > now)
+                .take(max)
+                .map(|(_, id)| *id)
+                .collect()
+        };
         let mut jobs = Vec::with_capacity(ids.len());
+        let mut leased = Vec::new();
         let mut moved = false;
         for id in ids {
             let e = &self.index.jobs[&id];
@@ -653,18 +927,53 @@ impl Journal {
             {
                 let exp =
                     s.sent + 1000 * attr(&self.index.queues[dest].attrs, "MessageRetentionPeriod");
-                self.record(Record::Move(id, *dest, now, exp), &[])?;
+                let dest = *dest;
+                let mut state = s.clone();
+                state.queue = dest;
+                state.origin = Some(q);
+                state.ready = now;
+                state.count = 0;
+                state.first = 0;
+                state.receipt = None;
+                if let Some(meta) = state.fifo.as_mut() {
+                    state.sent = now;
+                    state.expires = now
+                        + 1000 * attr(&self.index.queues[&dest].attrs, "MessageRetentionPeriod");
+                    meta.dedup = state.id.clone();
+                } else {
+                    state.expires = exp;
+                }
+                let seq = self.index.allocate();
+                self.record(Record::Relocate(id, seq, state), &[])?;
                 moved = true;
                 continue;
             }
-            let body = serde_json::from_slice(&self.read(e.body)?).map_err(Error::internal)?;
-            let h = Uuid::new_v4().to_string();
             let count = s.count + 1;
             let first = if s.count == 0 { now } else { s.first };
-            jobs.push(api::delivery(p, body, &s.id, &h, s.sent, count, first)?);
-            self.record(Record::Lease(id, now + 1000 * vis, count, first, h), &[])?;
+            let h = self.new_id();
+            let ready = now + 1000 * vis;
+            jobs.push(self.deliver(p, id, &h, count, first)?);
+            if attempt.is_some() {
+                leased.push((id, h.clone(), ready));
+            }
+            self.record(Record::Lease(id, ready, count, first, h), &[])?;
         }
         let empty = jobs.is_empty();
+        if let Some(token) = attempt
+            && !empty
+        {
+            self.record(
+                Record::Attempt(
+                    q,
+                    token.to_owned(),
+                    fifo::Attempt {
+                        expires: now + fifo::DEDUP_WINDOW,
+                        jobs: leased,
+                    },
+                ),
+                &[],
+            )?;
+        }
         let mut out = json!({});
         out["Messages"] = Value::Array(jobs);
         if moved {
@@ -672,15 +981,63 @@ impl Journal {
         }
         if empty && wait > 0 {
             out["_wait"] = json!(wait);
-            let next = self.index.queues[&q]
-                .ready
-                .iter()
-                .find(|(_, id)| self.index.jobs[id].state.expires > now);
-            out["_next"] = json!(next.map(|(t, _)| (t - now).max(1)));
+            let queue = &self.index.queues[&q];
+            let next = match &queue.fifo {
+                Some(fifo) => fifo.next(),
+                None => queue
+                    .ready
+                    .iter()
+                    .find(|(_, id)| self.index.jobs[id].state.expires > now)
+                    .map(|(t, _)| *t),
+            };
+            out["_next"] = json!(next.map(|t| (t - now).max(1)));
         } else if !empty && vis < 20 {
             out["_recheck"] = json!(true);
         }
         Ok(out)
+    }
+    fn deliver(&self, p: &Value, seq: u64, receipt: &str, count: i64, first: i64) -> Result<Value> {
+        let entry = &self.index.jobs[&seq];
+        let s = &entry.state;
+        let body = serde_json::from_slice(&self.read(entry.body)?).map_err(Error::internal)?;
+        let mut response = api::delivery(p, body, &s.id, receipt, s.sent, count, first)?;
+        if let Some(meta) = &s.fifo {
+            fifo::add_attributes(p, &mut response, meta, seq);
+        }
+        Ok(response)
+    }
+
+    fn retry_receive(
+        &mut self,
+        q: u64,
+        p: &Value,
+        token: &str,
+        mut attempt: fifo::Attempt,
+        vis: i64,
+        now: i64,
+    ) -> Result<Value> {
+        if attempt.jobs.iter().any(|(seq, receipt, ready)| {
+            self.index.jobs.get(seq).is_none_or(|job| {
+                let s = &job.state;
+                s.queue != q
+                    || s.receipt.as_ref() != Some(receipt)
+                    || s.ready != *ready
+                    || s.ready <= now
+            })
+        }) {
+            return Err(Error::invalid(
+                "The receive attempt's messages are no longer unchanged and in flight",
+            ));
+        }
+        let mut messages = Vec::new();
+        for (seq, receipt, ready) in &mut attempt.jobs {
+            let job = &self.index.jobs[seq].state;
+            messages.push(self.deliver(p, *seq, receipt, job.count, job.first)?);
+            *ready = now + 1000 * vis;
+            self.record(Record::Visibility(*seq, *ready), &[])?;
+        }
+        self.record(Record::Attempt(q, token.to_owned(), attempt), &[])?;
+        Ok(json!({"Messages":messages}))
     }
 }
 #[cfg(test)]
@@ -807,6 +1164,95 @@ mod tests {
             json!([])
         );
         drop(j);
+        fs::remove_dir_all(path).unwrap();
+    }
+    #[test]
+    fn fifo_dedup_and_redrive_progress_survive_compaction_and_restart() {
+        let path = std::env::temp_dir().join(format!("journal-fifo-redrive-{}", Uuid::new_v4()));
+        let ctx = Context {
+            base: "http://localhost".into(),
+            region: "us-east-1".into(),
+        };
+        let mut journal = Journal::open(&path).unwrap();
+        let run = |journal: &mut Journal, op: &str, p: Value, time: i64| {
+            journal.run(&ctx, op, &p, time).unwrap()
+        };
+        let dead = run(
+            &mut journal,
+            "CreateQueue",
+            json!({
+                "QueueName":"dead.fifo", "Attributes":{"FifoQueue":"true"}
+            }),
+            0,
+        )["QueueUrl"]
+            .clone();
+        let arn = ctx.arn("dead.fifo");
+        let source = run(&mut journal, "CreateQueue", json!({
+            "QueueName":"source.fifo", "Attributes":{
+                "FifoQueue":"true", "RedrivePolicy":json!({"deadLetterTargetArn":arn,"maxReceiveCount":1}).to_string(),
+            }
+        }), 0)["QueueUrl"].clone();
+        let send = |body: &str| {
+            json!({
+                "QueueUrl":source,"MessageBody":body,"MessageGroupId":"group",
+                "MessageDeduplicationId":body,
+            })
+        };
+        let first = run(&mut journal, "SendMessage", send("first"), 100);
+        run(&mut journal, "SendMessage", send("second"), 100);
+        let args = json!({"QueueUrl":source,"MaxNumberOfMessages":10,"VisibilityTimeout":0});
+        assert_eq!(
+            run(&mut journal, "ReceiveMessage", args.clone(), 200)["Messages"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            run(&mut journal, "ReceiveMessage", args, 201)["Messages"],
+            json!([])
+        );
+        let task = run(
+            &mut journal,
+            "StartMessageMoveTask",
+            json!({"SourceArn":arn,"MaxNumberOfMessagesPerSecond":1}),
+            300,
+        );
+        assert!(journal.maintain(1300).unwrap());
+        journal.compact().unwrap();
+        drop(journal);
+
+        let mut journal = Journal::open(&path).unwrap();
+        assert_eq!(run(&mut journal, "SendMessage", send("first"), 1400), first);
+        let progress = run(
+            &mut journal,
+            "ListMessageMoveTasks",
+            json!({"SourceArn":arn}),
+            1400,
+        );
+        assert_eq!(
+            progress["Results"][0]["ApproximateNumberOfMessagesMoved"],
+            1
+        );
+        assert_eq!(progress["Results"][0]["TaskHandle"], task["TaskHandle"]);
+        assert!(journal.maintain(2300).unwrap());
+        let msgs = run(&mut journal, "ReceiveMessage", json!({
+            "QueueUrl":source, "MaxNumberOfMessages":10,"MessageSystemAttributeNames":["ApproximateReceiveCount"],
+        }), 2400)["Messages"].clone();
+        assert_eq!(msgs.as_array().unwrap().len(), 2);
+        assert_eq!(msgs[0]["Body"], "first");
+        assert_eq!(msgs[1]["Body"], "second");
+        assert_eq!(msgs[0]["Attributes"]["ApproximateReceiveCount"], "1");
+        assert_eq!(
+            run(
+                &mut journal,
+                "ReceiveMessage",
+                json!({"QueueUrl":dead}),
+                2400
+            )["Messages"],
+            json!([])
+        );
+        drop(journal);
         fs::remove_dir_all(path).unwrap();
     }
 }

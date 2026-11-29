@@ -15,6 +15,8 @@ macro_rules! timed {
 }
 mod api;
 mod auth;
+#[cfg(feature = "cluster")]
+mod cluster;
 mod commit;
 #[cfg(feature = "sqlite")]
 mod db;
@@ -76,6 +78,9 @@ enum Command {
         /// Use the experimental append-only journal in a separate data directory.
         #[arg(long)]
         journal: bool,
+        #[cfg(feature = "cluster")]
+        #[command(flatten)]
+        cluster: cluster::Options,
         /// Development benchmark candidate. Available only in experimental builds.
         #[cfg(feature = "bench-segments")]
         #[arg(long)]
@@ -152,11 +157,22 @@ impl Waiters {
             .upgrade()?
             .claim()
     }
-    fn committed(&self, j: &Job, response: &Value) {
-        if matches!(
-            j.op.as_str(),
-            "DeleteMessage" | "DeleteMessageBatch" | "_maintenance"
-        ) {
+    fn wake_all(&self) {
+        for w in self
+            .0
+            .lock()
+            .expect("waiter registry")
+            .values()
+            .filter_map(Weak::upgrade)
+        {
+            w.changed.notify_waiters();
+        }
+    }
+    fn committed(&self, op: &str, p: &Value, response: &Value) {
+        if (op == "_maintenance" && response.get("_notify").is_none())
+            || (matches!(op, "DeleteMessage" | "DeleteMessageBatch")
+                && !Self::key(p).ends_with(".fifo"))
+        {
             return;
         }
         let map = self.0.lock().expect("waiter registry");
@@ -165,11 +181,11 @@ impl Waiters {
                 w.changed.notify_waiters();
             }
         }
-        if let Some(w) = map.get(Self::key(&j.p)).and_then(Weak::upgrade) {
+        if let Some(w) = map.get(Self::key(p)).and_then(Weak::upgrade) {
             if response.get("_recheck").is_some() {
                 w.changed.notify_waiters();
             }
-            match j.op.as_str() {
+            match op {
                 "SendMessage" | "ChangeMessageVisibility" => w.changed.notify_one(),
                 "SendMessageBatch" | "ChangeMessageVisibilityBatch" => {
                     if let Some(items) = response["Successful"].as_array() {
@@ -178,7 +194,9 @@ impl Waiters {
                         }
                     }
                 }
-                "DeleteQueue" | "SetQueueAttributes" => w.changed.notify_waiters(),
+                "DeleteQueue" | "SetQueueAttributes" | "DeleteMessage" | "DeleteMessageBatch" => {
+                    w.changed.notify_waiters()
+                }
                 _ => {}
             }
         }
@@ -186,14 +204,22 @@ impl Waiters {
 }
 #[derive(Clone)]
 struct Server {
-    tx: mpsc::Sender<Job>,
+    tx: Option<mpsc::Sender<Job>>,
+    #[cfg(feature = "cluster")]
+    cluster: Option<cluster::Cluster>,
     wake: Waiters,
     auth: Option<Arc<auth::Credentials>>,
 }
 impl Server {
     async fn call(&self, op: &str, p: Arc<Value>) -> error::Result<Value> {
+        #[cfg(feature = "cluster")]
+        if let Some(cluster) = &self.cluster {
+            return cluster.call(op, p).await;
+        }
         let (reply, rx) = oneshot::channel();
         self.tx
+            .as_ref()
+            .expect("local queue writer")
             .send(Job {
                 #[cfg(feature = "bench-trace")]
                 queued: Some(std::time::Instant::now()),
@@ -330,9 +356,12 @@ fn writer(mut db: Engine, ctx: api::Context, mut rx: mpsc::Receiver<Job>, wake: 
             }
             let maintenance = match &mut db {
                 #[cfg(feature = "sqlite")]
-                Engine::Sqlite(d) => d.maintain(now()),
+                Engine::Sqlite(d) => d.maintain(now()).map(|()| false),
                 Engine::Journal(d) => d.maintain(now()),
             };
+            if let Ok(true) = maintenance {
+                wake.wake_all();
+            }
             if let Err(e) = maintenance {
                 eprintln!("maintenance: {}", e.message);
                 if matches!(db, Engine::Journal(_)) {
@@ -454,6 +483,8 @@ async fn main() -> Result<()> {
         tls_cert,
         tls_key,
         journal,
+        #[cfg(feature = "cluster")]
+        cluster,
         #[cfg(feature = "bench-segments")]
         segments,
     } = Cli::parse().command;
@@ -477,12 +508,72 @@ async fn main() -> Result<()> {
     if journal && segments {
         bail!("Select only one storage engine");
     }
-    let open_journal = || journal::Journal::open(&data_dir).map(|j| Engine::Journal(Box::new(j)));
+    let tls = if let (Some(cert), Some(key)) = (tls_cert, tls_key) {
+        rustls::crypto::ring::default_provider()
+            .install_default()
+            .ok();
+        Some(axum_server::tls_rustls::RustlsConfig::from_pem_file(cert, key).await?)
+    } else {
+        None
+    };
+    let wake = Waiters::default();
+    #[cfg(feature = "cluster")]
+    let (tx, cluster) = if cluster::enabled(&cluster) {
+        if segments {
+            bail!("Cluster mode uses only the replicated journal");
+        }
+        let cluster =
+            cluster::Cluster::start(cluster, &data_dir, ctx, wake.clone(), tls.clone()).await?;
+        (None, Some(cluster))
+    } else {
+        (
+            Some(start_local(&data_dir, journal, segments, ctx, &wake)?),
+            None,
+        )
+    };
+    #[cfg(not(feature = "cluster"))]
+    let tx = Some(start_local(&data_dir, journal, segments, ctx, &wake)?);
+    let app = Router::new()
+        .fallback(post(handle))
+        .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
+        .with_state(Server {
+            tx,
+            wake,
+            auth,
+            #[cfg(feature = "cluster")]
+            cluster,
+        });
+    if let Some(tls) = tls {
+        axum_server::bind_rustls(listen, tls)
+            .serve(app.into_make_service())
+            .await?;
+    } else {
+        let listener = tokio::net::TcpListener::bind(listen)
+            .await
+            .context("bind queue listener")?;
+        axum::serve(listener, app).await?;
+    }
+    Ok(())
+}
+
+fn start_local(
+    data_dir: &std::path::Path,
+    journal: bool,
+    segments: bool,
+    ctx: api::Context,
+    wake: &Waiters,
+) -> Result<mpsc::Sender<Job>> {
+    #[cfg(not(feature = "sqlite"))]
+    let _ = (journal, segments);
+    if data_dir.join("raft.identity").exists() {
+        bail!("This is a cluster data directory");
+    }
+    let open_journal = || journal::Journal::open(data_dir).map(|j| Engine::Journal(Box::new(j)));
     #[cfg(feature = "sqlite")]
     let db = if journal {
         open_journal()
     } else {
-        db::Db::open(&data_dir, segments).map(Engine::Sqlite)
+        db::Db::open(data_dir, segments).map(Engine::Sqlite)
     };
     #[cfg(not(feature = "sqlite"))]
     let db = open_journal();
@@ -490,7 +581,6 @@ async fn main() -> Result<()> {
     #[cfg(feature = "bench-trace")]
     stages::install()?;
     let (tx, rx) = mpsc::channel(512);
-    let wake = Waiters::default();
     let changed = wake.clone();
     std::thread::Builder::new()
         .name("queue-writer".into())
@@ -515,23 +605,5 @@ async fn main() -> Result<()> {
             }
         }
     });
-    let app = Router::new()
-        .fallback(post(handle))
-        .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
-        .with_state(Server { tx, wake, auth });
-    if let (Some(cert), Some(key)) = (tls_cert, tls_key) {
-        rustls::crypto::ring::default_provider()
-            .install_default()
-            .ok();
-        let tls = axum_server::tls_rustls::RustlsConfig::from_pem_file(cert, key).await?;
-        axum_server::bind_rustls(listen, tls)
-            .serve(app.into_make_service())
-            .await?;
-    } else {
-        let listener = tokio::net::TcpListener::bind(listen)
-            .await
-            .context("bind queue listener")?;
-        axum::serve(listener, app).await?;
-    }
-    Ok(())
+    Ok(tx)
 }

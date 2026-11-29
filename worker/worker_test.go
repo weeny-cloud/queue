@@ -248,3 +248,17 @@ func TestConfirmedSlotAvailableWhileOriginalPollIsBlocked(t *testing.T) {
 	close(finishFast)
 	next(1) // The second poller can use the first poller's confirmed slot.
 }
+
+func TestFIFOWorkerRequestsOneMessageAtATime(t *testing.T) {
+	checked := errors.New("receive limit checked")
+	w := Worker{QueueURL: "https://example.test/account/orders.fifo", Concurrency: 16,
+		Client: stub{poll: func(_ context.Context, n int32) ([]types.Message, error) {
+			if n != 1 {
+				return nil, fmt.Errorf("FIFO worker requested %d messages", n)
+			}
+			return nil, checked
+		}}, Handle: func(context.Context, types.Message) error { return nil }}
+	if err := w.Run(context.Background()); !errors.Is(err, checked) {
+		t.Fatal(err)
+	}
+}

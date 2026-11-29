@@ -1,15 +1,16 @@
 use serde_json::{Value, json};
 
 #[derive(Debug)]
+#[cfg_attr(feature = "cluster", derive(serde::Serialize, serde::Deserialize))]
 pub struct Error {
-    pub code: &'static str,
+    pub code: String,
     pub message: String,
     pub status: u16,
 }
 impl Error {
     pub fn bad(code: &'static str, message: impl Into<String>) -> Self {
         Self {
-            code,
+            code: code.into(),
             message: message.into(),
             status: 400,
         }
@@ -20,9 +21,17 @@ impl Error {
     pub fn internal(detail: impl std::fmt::Display) -> Self {
         eprintln!("queue storage error: {detail}");
         Self {
-            code: "InternalError",
+            code: "InternalError".into(),
             message: "Queue storage operation failed".into(),
             status: 500,
+        }
+    }
+    #[cfg(feature = "cluster")]
+    pub fn unavailable() -> Self {
+        Self {
+            code: "ServiceUnavailable".into(),
+            message: "Queue cluster could not confirm the operation".into(),
+            status: 503,
         }
     }
     pub fn body(&self) -> Value {

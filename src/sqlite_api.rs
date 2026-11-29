@@ -40,7 +40,22 @@ impl Context {
             }
             return Ok(out);
         }
+        if matches!(
+            op,
+            "StartMessageMoveTask" | "ListMessageMoveTasks" | "CancelMessageMoveTask"
+        ) {
+            return Err(Error::bad(
+                "UnsupportedOperation",
+                "Dead-letter replay requires the journal engine",
+            ));
+        }
         let name = queue_name(op, p)?;
+        if name.ends_with(".fifo") {
+            return Err(Error::bad(
+                "UnsupportedOperation",
+                "FIFO queues require the journal engine",
+            ));
+        }
         if op == "CreateQueue" {
             if p.get("tags").is_some() {
                 return Err(Error::invalid("Queue tags unsupported"));

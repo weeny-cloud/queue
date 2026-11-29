@@ -34,6 +34,10 @@ jobs:
       - run: cargo fmt --check && cargo test --locked --all-features && cargo clippy --locked --all-targets --all-features -- -D warnings
       - run: cargo test --locked --no-default-features && cargo clippy --locked --no-default-features --all-targets -- -D warnings
       - run: go -C worker test -race ./...
+      - name: Verify cluster failover and snapshot recovery
+        run: |
+          cargo build --locked --no-default-features --features cluster
+          python3 tests/cluster.py target/debug/weeny-queue
       - run: bash bench/build.sh
       - run: |
           python3 -m venv .venv
@@ -57,7 +61,7 @@ jobs:
           target/weeny-queue-journal-linux-${{ matrix.arch }} serve --listen 127.0.0.1:19324 --data-dir "$RUNNER_TEMP/journal" &
           pid=$!
           aws --endpoint-url http://127.0.0.1:19324 --region us-east-1 sqs list-queues
-          .venv/bin/python tests/sdk.py
+          .venv/bin/python tests/sdk.py --journal
           node tests/sdk.mjs
         env:
           AWS_ACCESS_KEY_ID: bench

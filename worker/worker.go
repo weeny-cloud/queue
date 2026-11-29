@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
@@ -46,12 +47,18 @@ func (w Worker) Run(parent context.Context) error {
 
 	ready := make(chan types.Message, w.Concurrency)
 	var tasks sync.WaitGroup
-	pollers := (w.Concurrency-1)/10 + 1
+	receiveBatch := 10
+	if strings.HasSuffix(w.QueueURL, ".fifo") {
+		// SQS can lease several jobs of one group in a batch. One job per
+		// receive lets the broker serialize that group across all workers.
+		receiveBatch = 1
+	}
+	pollers := (w.Concurrency-1)/receiveBatch + 1
 	for range (pollers-1)/2 + 1 {
 		tasks.Go(func() { w.deleteReady(ctx, stop, credits, ready) })
 	}
 	for range pollers {
-		tasks.Go(func() { w.poll(ctx, stop, credits, ready, &tasks) })
+		tasks.Go(func() { w.poll(ctx, stop, credits, ready, &tasks, receiveBatch) })
 	}
 	tasks.Wait()
 	return context.Cause(ctx)
@@ -65,7 +72,7 @@ type leaseCredits struct {
 	remaining int
 }
 
-func (c *leaseCredits) reserve(ctx context.Context) int {
+func (c *leaseCredits) reserve(ctx context.Context, maximum int) int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for c.remaining == 0 && ctx.Err() == nil {
@@ -74,7 +81,7 @@ func (c *leaseCredits) reserve(ctx context.Context) int {
 	if ctx.Err() != nil {
 		return 0
 	}
-	n := min(c.remaining, 10)
+	n := min(c.remaining, maximum)
 	c.remaining -= n
 	return n
 }
@@ -89,9 +96,9 @@ func (c *leaseCredits) release(n int) {
 	c.mu.Unlock()
 }
 
-func (w Worker) poll(ctx context.Context, stop context.CancelCauseFunc, credits *leaseCredits, ready chan<- types.Message, tasks *sync.WaitGroup) {
+func (w Worker) poll(ctx context.Context, stop context.CancelCauseFunc, credits *leaseCredits, ready chan<- types.Message, tasks *sync.WaitGroup, maximum int) {
 	for {
-		n := credits.reserve(ctx)
+		n := credits.reserve(ctx, maximum)
 		if n == 0 {
 			return
 		}
