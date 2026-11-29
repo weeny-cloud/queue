@@ -6,6 +6,8 @@ The largest measured improvement preserved all durability guarantees and every i
 
 ![Throughput under independent CPU restrictions and a representative cumulative delivery trace](throughput.png)
 
+A subsequent request-path change reduced broker CPU for individual jobs and measured delivery at one job per second. [Paired before-and-after results](../request-pass/README.md)
+
 ## Independent CPU budgets
 
 The two-vCPU client and two-vCPU broker baseline was repeated with one side restricted to one logical CPU. The whiskers in the figure span the range of three runs. The cumulative curve uses the median-throughput Weeny baseline trial. Its early gap includes outstanding warmup work. Throughput includes all time required to finish late jobs.

@@ -557,7 +557,7 @@ impl Journal {
         if op == "SendMessage" {
             let (payload, md5, delay) = api::prepare_message(p, a)?;
             let id = Uuid::new_v4().to_string();
-            let mut out = json!({"MessageId":id,"MD5OfMessageBody":payload["digest"]});
+            let mut out = json!({"MessageId":id,"MD5OfMessageBody":payload.digest});
             if let Some(md5) = md5 {
                 out["MD5OfMessageAttributes"] = json!(md5);
             }
@@ -661,21 +661,23 @@ impl Journal {
             let h = Uuid::new_v4().to_string();
             let count = s.count + 1;
             let first = if s.count == 0 { now } else { s.first };
-            jobs.push(api::delivery(p, &body, &s.id, &h, s.sent, count, first)?);
+            jobs.push(api::delivery(p, body, &s.id, &h, s.sent, count, first)?);
             self.record(Record::Lease(id, now + 1000 * vis, count, first, h), &[])?;
         }
-        let mut out = json!({"Messages":jobs});
+        let empty = jobs.is_empty();
+        let mut out = json!({});
+        out["Messages"] = Value::Array(jobs);
         if moved {
             out["_notify"] = json!(true);
         }
-        if jobs.is_empty() && wait > 0 {
+        if empty && wait > 0 {
             out["_wait"] = json!(wait);
             let next = self.index.queues[&q]
                 .ready
                 .iter()
                 .find(|(_, id)| self.index.jobs[id].state.expires > now);
             out["_next"] = json!(next.map(|(t, _)| (t - now).max(1)));
-        } else if !jobs.is_empty() && vis < 20 {
+        } else if !empty && vis < 20 {
             out["_recheck"] = json!(true);
         }
         Ok(out)

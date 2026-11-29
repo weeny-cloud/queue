@@ -136,10 +136,10 @@ def stop_perf(proc, pid, folder):
                                stdout=output, stderr=subprocess.STDOUT, check=True)
 
 
-def run(mode, case, rep):
+def run(mode, case, rep, *, variant=None, seconds=5, concurrency=None, size=1024):
     label, rate, batch, clients, servers = case
     traced = label == "trace"
-    folder = OUT / f"{mode}-{label}-{rep}"
+    folder = OUT / f"{variant or mode}-{label}-{rep}"
     folder.mkdir()
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -154,7 +154,8 @@ def run(mode, case, rep):
                   "-e", "LD_PRELOAD=/meter/io.so", "-e", "BENCH_IO_FILE=/trace/io.bin"]
     if mode == "journal":
         url = f"http://127.0.0.1:{port}"
-        flags += ["-v", f"{BIN}/{'queue-traced' if traced else 'queue-plain'}:/usr/local/bin/wq:ro",
+        binary = BIN / (variant or ("queue-traced" if traced else "queue-plain"))
+        flags += ["-v", f"{binary}:/usr/local/bin/wq:ro",
                   "-v", "/data", "-e", "WEENY_QUEUE_ACCESS_KEY=bench", "-e", "WEENY_QUEUE_SECRET_KEY=bench-secret"]
         entry = ["wq", "serve", "--data-dir", "/data", "--listen", "0.0.0.0:9324", "--public-url", url]
     else:
@@ -180,7 +181,9 @@ def run(mode, case, rep):
                 before_stages, before_reports = dump_stages(name)
             perf = start_perf(pid, folder)
         a = snapshot(pid)
-        extra = []
+        extra = ["-size",str(size)]
+        if concurrency is not None:
+            extra += ["-concurrency",str(concurrency)]
         if WORKERS:
             pubs, subs = label[1:].split("w")
             extra = ["-concurrency",pubs,"-consumers",subs]
@@ -193,7 +196,7 @@ def run(mode, case, rep):
                 extra.append("-individual-deletes")
         with (folder/"client.log").open("w") as log:
             subprocess.run(["/usr/bin/time","-f","%U %S","-o",folder/"client-cpu.txt",*bench,"-rate",str(rate),
-                            "-batch-size",str(batch),*extra,"-warmup","1","-seconds","5","-output",folder/"samples.csv",
+                            "-batch-size",str(batch),*extra,"-warmup","1","-seconds",str(seconds),"-output",folder/"samples.csv",
                             *(["-cpu-profile",folder/"client.pprof"] if traced else [])],
                            env=env, check=True, stdout=log, stderr=subprocess.STDOUT)
         b = snapshot(pid)
@@ -209,9 +212,9 @@ def run(mode, case, rep):
             for top in ("flat", "cum"):
                 (folder/f"client-{top}.txt").write_text(command("go","tool","pprof","-top",
                      *(["-cum"] if top == "cum" else []),"-nodecount=55",BIN/"queue-bench",folder/"client.pprof")+"\n")
-        attempts=rate*6
+        attempts=rate*(seconds+1)
         cpu=[float(v) for v in (folder/"client-cpu.txt").read_text().split()]
-        stats = summarize_samples(folder/"samples.csv", rate*5)
+        stats = summarize_samples(folder/"samples.csv", rate*seconds)
         stats.update(mode=mode, case=label, rep=rep, rate=rate, batch=batch, broker_cpus=broker_cpus,
                      client_cpus=client_cpus, total_jobs=attempts,
                      broker_cpu_us_job=(b["cpu"]["usage_usec"]-a["cpu"]["usage_usec"])/attempts,

@@ -209,22 +209,16 @@ impl Context {
                         len.unwrap_or(0),
                     )?,
             };
-            let payload: Value = serde_json::from_slice(&bytes).map_err(Error::internal)?;
+            let payload = serde_json::from_slice(&bytes).map_err(Error::internal)?;
             let receipt = Uuid::new_v4().to_string();
             c.prepare_cached("UPDATE messages SET receipt=?,ready=?,deliveries=deliveries+1,first_received=coalesce(first_received,?) WHERE seq=?")?.execute(params![receipt,now+vis*1000,now,seq])?;
-            let msg = delivery(
-                p,
-                &payload,
-                &id,
-                &receipt,
-                sent,
-                n + 1,
-                first.unwrap_or(now),
-            )?;
+            let msg = delivery(p, payload, &id, &receipt, sent, n + 1, first.unwrap_or(now))?;
             out.push(msg)
         }
-        let mut response = json!({"Messages":out});
-        if out.is_empty() && wait > 0 {
+        let empty = out.is_empty();
+        let mut response = json!({});
+        response["Messages"] = Value::Array(out);
+        if empty && wait > 0 {
             let next: Option<i64> = c.query_row(
                 "SELECT min(ready) FROM messages WHERE q=? AND expires>?",
                 params![q, now],
@@ -233,7 +227,7 @@ impl Context {
             response["_wait"] = json!(wait);
             response["_next"] = json!(next.map(|t| (t - now).max(1)));
         }
-        if !out.is_empty() && vis < 20 {
+        if !empty && vis < 20 {
             // A worker already parked on an empty queue may otherwise sleep
             // through this lease expiry. SQS caps a long poll at 20 seconds.
             response["_recheck"] = json!(true);
@@ -255,7 +249,7 @@ fn single(
 ) -> Result<Value> {
     if op == "SendMessage" {
         let (payload, ad, delay) = prepare_message(p, a)?;
-        let digest = &payload["digest"];
+        let digest = &payload.digest;
         let data = serde_json::to_vec(&payload).map_err(Error::internal)?;
         let id = Uuid::new_v4().to_string();
         let ready = now + 1000 * delay;

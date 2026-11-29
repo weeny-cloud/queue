@@ -434,7 +434,10 @@ async fn handle(State(state): State<Server>, uri: Uri, h: HeaderMap, body: Bytes
             ("content-type", "application/x-amz-json-1.0"),
             ("x-amzn-requestid", &uuid::Uuid::new_v4().to_string()),
         ],
-        timed!(ENCODE, data.to_string()),
+        timed!(
+            ENCODE,
+            serde_json::to_vec(&data).expect("serialize JSON value")
+        ),
     )
         .into_response()
 }

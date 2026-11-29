@@ -1,0 +1,41 @@
+name: Paired request benchmark
+on:
+  push:
+    branches: [perf/signed-requests]
+  workflow_dispatch:
+jobs:
+  compare:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[request-bench]')
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        workload: [quiet, load]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: a7267f0ce4693b91f7c2af176a34c2da76a703f4
+          path: baseline
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: bench/go.mod
+          cache-dependency-path: bench/go.sum
+      - run: |
+          mkdir -p target
+          cargo build --release --locked --no-default-features --manifest-path baseline/Cargo.toml
+          cp baseline/target/release/weeny-queue target/baseline
+          cargo build --release --locked --no-default-features
+          cp target/release/weeny-queue target/candidate
+          (cd bench && go build -o ../target/queue-bench .)
+          sudo env "PATH=$PATH" python3 bench/profile/request_pass.py "$RUNNER_TEMP/results" "$WORKLOAD"
+        env:
+          WORKLOAD: ${{ matrix.workload }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: requests-${{ matrix.workload }}
+          path: ${{ runner.temp }}/results
