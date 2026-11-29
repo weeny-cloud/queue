@@ -17,6 +17,10 @@ The regular build can also select it with `serve --journal --data-dir ./journal-
 
 ## Run a worker against it
 
+The [Go worker](worker/) consumes available jobs and deletes completed receipts without a batch timer. With 96 individual publishers and a 160-job worker limit, a two-CPU journal broker completed 9,999.1 jobs/s in a one-minute staging trial. [Worker benchmarks and sparse-job latency](bench/results/ready-worker/README.md) · [Original 20k/s comparison with LavinMQ](bench/results/worker-headroom/README.md).
+
+The worker also includes a Go client for individually signed SQS sends, receives and deletes. The paired benchmark measures what changes when an application keeps its AWS SDK publisher, switches its publisher, or adopts the client at both ends. [Individual sends against LavinMQ](bench/results/individual-path/README.md) · [Go client usage](worker/README.md).
+
 Build with stable Rust using `cargo build --release --locked`, or download a Linux binary from the [alpha releases](https://github.com/weeny-cloud/queue/releases). The archives include the executable, systemd unit and dependency licenses. On x86-64 Linux:
 
 ```sh

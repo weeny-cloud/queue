@@ -3,6 +3,12 @@ on:
   push:
     branches: [perf/signed-requests]
   workflow_dispatch:
+    inputs:
+      suite:
+        description: Select the paired benchmark experiment
+        type: choice
+        options: [requests, headroom, worker-probe, phases, signed-client, worker-scheduling, individual-final]
+        default: requests
 jobs:
   compare:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[request-bench]')
@@ -11,14 +17,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        workload: [quiet, load]
+        workload: ${{ fromJSON(inputs.suite && inputs.suite != 'requests' && format('["{0}"]', inputs.suite) || '["quiet","load"]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
+        if: matrix.workload == 'quiet' || matrix.workload == 'load' || matrix.workload == 'worker-scheduling' || matrix.workload == 'individual-final'
         with:
-          ref: a7267f0ce4693b91f7c2af176a34c2da76a703f4
+          ref: ${{ (matrix.workload == 'worker-scheduling' || matrix.workload == 'individual-final') && 'e99e887fd8c233d415f2aa14543ccc7a29ff08b3' || 'a7267f0ce4693b91f7c2af176a34c2da76a703f4' }}
           path: baseline
       - uses: actions/setup-go@v5
         with:
@@ -26,12 +33,21 @@ jobs:
           cache-dependency-path: bench/go.sum
       - run: |
           mkdir -p target
-          cargo build --release --locked --no-default-features --manifest-path baseline/Cargo.toml
-          cp baseline/target/release/weeny-queue target/baseline
+          if [[ "$WORKLOAD" = quiet || "$WORKLOAD" = load ]]; then
+            cargo build --release --locked --no-default-features --manifest-path baseline/Cargo.toml
+            cp baseline/target/release/weeny-queue target/baseline
+          fi
           cargo build --release --locked --no-default-features
           cp target/release/weeny-queue target/candidate
           (cd bench && go build -o ../target/queue-bench .)
-          sudo env "PATH=$PATH" python3 bench/profile/request_pass.py "$RUNNER_TEMP/results" "$WORKLOAD"
+          if [[ "$WORKLOAD" = worker-scheduling || "$WORKLOAD" = individual-final ]]; then
+            go -C baseline/bench build -o "$GITHUB_WORKSPACE/target/queue-bench-lanes" .
+          fi
+          if [[ "$WORKLOAD" != quiet && "$WORKLOAD" != load ]]; then
+            sudo env "PATH=$PATH" python3 bench/profile/headroom.py "$RUNNER_TEMP/results" "$WORKLOAD"
+          else
+            sudo env "PATH=$PATH" python3 bench/profile/request_pass.py "$RUNNER_TEMP/results" "$WORKLOAD"
+          fi
         env:
           WORKLOAD: ${{ matrix.workload }}
       - uses: actions/upload-artifact@v4

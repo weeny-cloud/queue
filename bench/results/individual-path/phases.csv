@@ -1,0 +1,5 @@
+case,trial,broker,measured,jobs_including_warmup,combined_completed_s,through_both_confirmations_s,drain_past_offer_ms,fill_jobs_s,drain_jobs_s,delivery_p99_ms,issue_p99_ms,publish_rtt_p99_ms,worker_ack_p99_ms,unsent_at_cutoff,issued_awaiting_delivery_at_cutoff,awaiting_ack_at_cutoff,client_cpu_us_job,broker_cpu_us_job,work_calls_per_job,single_deletes,batch_deletes,raw_sha256
+combined,1,journal,240000,260000,6311.6,6311.6,26025.195,,,26026.168,18429.718,31.231,43.251,151383,55394,58,249.42,152.63,,,,bed8784c3f9ac55d441be14acc301d5b0e03e401e67a3dd7a103339c2d1b9d6d
+combined,2,journal,240000,260000,6334.65,6334.65,25886.887,,,25891.612,18548.459,31.27,42.865,152032,55263,82,248.5,151.86,,,,a5d2f60ac800f5d87b247520dc091ef830bb11d34153815f5447c9389f488d28
+phased,1,journal,240000,280000,,,,10680.88,20159.1,,19045.314,23.647,8.403,207561,32439,0,235.79,139.82,,,,73312a0996bf3112de715755d5ffb99552fc2031ba5c7e6cc5883ff4d9b1d3f2
+phased,2,journal,240000,280000,,,,10650.82,20640.69,,19124.242,23.795,8.282,209596,30404,0,233.61,141.94,,,,709d733b58e67235a0c5d75425092bece50bf418acb425a407a317e721c648ce

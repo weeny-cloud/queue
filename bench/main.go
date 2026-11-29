@@ -11,6 +11,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/aws/aws-sdk-go-v2/service/sqs/types"
 	amqp "github.com/rabbitmq/amqp091-go"
+	"github.com/weeny-cloud/queue/worker"
 	"log"
 	"net/http"
 	"os"
@@ -47,7 +48,20 @@ func main() {
 	workersGroup := flag.Int("receive-batch", 0, "receive batch or prefetch, defaults to publish batch size")
 	individualDeletes := flag.Bool("individual-deletes", false, "delete each SQS receipt separately after a batched receive")
 	meterFile := flag.String("http-meter", "", "record SQS call counts and time to response headers")
+	readyWorker := flag.Bool("ready-worker", false, "use the Go SQS worker with consumers as the maximum total in-flight jobs")
+	separate := flag.Bool("separate-phases", false, "delay SQS workers until every publisher has confirmed")
+	leanPublish := flag.Bool("lean-publish", false, "use the signed queue client for individual sends")
+	leanWorker := flag.Bool("lean-worker", false, "use the signed queue client for the ready worker")
 	flag.Parse()
+	if (*leanPublish && (*kind != "sqs" || *group != 1)) || (*leanWorker && !*readyWorker) {
+		log.Fatal("lean publishing needs individual SQS sends; lean workers need -ready-worker")
+	}
+	if *separate && (*kind != "sqs" || *unlimited) {
+		log.Fatal("separate phases require fixed-rate SQS publishing")
+	}
+	if *readyWorker && (*kind != "sqs" || *individualDeletes || *workersGroup > 1 || *unlimited) {
+		log.Fatal("ready-worker requires a fixed-rate SQS workload and controls its own receive and delete batching")
+	}
 	if *consumers == 0 {
 		*consumers = *workers
 	}
@@ -109,7 +123,18 @@ func main() {
 				log.Print(e)
 			}
 		}
+		var lean *worker.SignedQueue
+		if *leanPublish || *leanWorker {
+			lean, e = worker.NewSignedQueue(*endpoint, *q.QueueUrl, "us-east-1", credentials.NewStaticCredentialsProvider("bench", "bench-secret", ""), wire)
+			if e != nil {
+				log.Fatal(e)
+			}
+		}
 		for i := 0; i < *workers; i++ {
+			if *leanPublish {
+				senders = append(senders, func(c context.Context, b []string) error { _, err := lean.Send(c, b[0]); return err })
+				continue
+			}
 			senders = append(senders, func(c context.Context, bodies []string) error {
 				if *group > 1 {
 					entries := make([]types.SendMessageBatchRequestEntry, len(bodies))
@@ -126,6 +151,26 @@ func main() {
 				_, e := client.SendMessage(c, &sqs.SendMessageInput{QueueUrl: q.QueueUrl, MessageBody: &b})
 				return e
 			})
+		}
+		if *readyWorker {
+			receivers = append(receivers, func(c context.Context, receive func(string) func()) error {
+				var pending sync.Map
+				w := worker.Worker{Client: client, QueueURL: *q.QueueUrl, Concurrency: *consumers,
+					Handle: func(_ context.Context, m types.Message) error {
+						pending.Store(*m.ReceiptHandle, receive(aws.ToString(m.Body)))
+						return nil
+					},
+					OnDeleted: func(m types.Message) {
+						finish, _ := pending.LoadAndDelete(*m.ReceiptHandle)
+						finish.(func())()
+					},
+				}
+				if *leanWorker {
+					return lean.Run(c, w.Concurrency, w.Handle, w.OnDeleted)
+				}
+				return w.Run(c)
+			})
+			break
 		}
 		for i := 0; i < *consumers; i++ {
 			receivers = append(receivers, func(c context.Context, receive func(string) func()) error {
@@ -307,12 +352,17 @@ func main() {
 		return func() { samples[i].done = time.Since(start); done.Add(1) }
 	}
 	var subs sync.WaitGroup
-	for _, sub := range receivers {
-		subs.Go(func() {
-			if e := sub(ctx, receive); e != nil {
-				fail(e)
-			}
-		})
+	startWorkers := func() {
+		for _, sub := range receivers {
+			subs.Go(func() {
+				if e := sub(ctx, receive); e != nil {
+					fail(e)
+				}
+			})
+		}
+	}
+	if !*separate {
+		startWorkers()
 	}
 	ids := make(chan int, count)
 	var pubs sync.WaitGroup
@@ -350,11 +400,24 @@ func main() {
 	}
 	close(ids)
 	pubs.Wait()
+	var drainStart time.Duration
+	if *separate {
+		drainStart = time.Since(start)
+		startWorkers()
+	}
 	for done.Load() < int64(count) && errs.Load() == 0 && ctx.Err() == nil {
 		time.Sleep(time.Millisecond * 5)
 	}
 	cancel()
 	subs.Wait()
+	if *separate && done.Load() == int64(count) && errs.Load() == 0 {
+		var lastConfirm, lastDelete time.Duration
+		for _, r := range samples {
+			lastConfirm = max(lastConfirm, r.confirm)
+			lastDelete = max(lastDelete, r.done)
+		}
+		fmt.Printf("phase_jobs=%d publish_seconds=%.9f drain_start_seconds=%.9f drain_seconds=%.9f\n", count, lastConfirm.Seconds(), drainStart.Seconds(), (lastDelete - drainStart).Seconds())
+	}
 	if meter != nil {
 		if err := meter.save(*meterFile); err != nil {
 			log.Fatal(err)
