@@ -7,7 +7,7 @@ on:
       suite:
         description: Select the paired benchmark experiment
         type: choice
-        options: [requests, headroom, worker-probe, phases, signed-client, worker-scheduling]
+        options: [requests, headroom, worker-probe, phases, signed-client, worker-scheduling, individual-final]
         default: requests
 jobs:
   compare:
@@ -23,9 +23,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        if: matrix.workload == 'quiet' || matrix.workload == 'load' || matrix.workload == 'worker-scheduling'
+        if: matrix.workload == 'quiet' || matrix.workload == 'load' || matrix.workload == 'worker-scheduling' || matrix.workload == 'individual-final'
         with:
-          ref: ${{ matrix.workload == 'worker-scheduling' && 'e99e887fd8c233d415f2aa14543ccc7a29ff08b3' || 'a7267f0ce4693b91f7c2af176a34c2da76a703f4' }}
+          ref: ${{ (matrix.workload == 'worker-scheduling' || matrix.workload == 'individual-final') && 'e99e887fd8c233d415f2aa14543ccc7a29ff08b3' || 'a7267f0ce4693b91f7c2af176a34c2da76a703f4' }}
           path: baseline
       - uses: actions/setup-go@v5
         with:
@@ -40,7 +40,7 @@ jobs:
           cargo build --release --locked --no-default-features
           cp target/release/weeny-queue target/candidate
           (cd bench && go build -o ../target/queue-bench .)
-          if [[ "$WORKLOAD" = worker-scheduling ]]; then
+          if [[ "$WORKLOAD" = worker-scheduling || "$WORKLOAD" = individual-final ]]; then
             go -C baseline/bench build -o "$GITHUB_WORKSPACE/target/queue-bench-lanes" .
           fi
           if [[ "$WORKLOAD" != quiet && "$WORKLOAD" != load ]]; then

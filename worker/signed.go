@@ -1,5 +1,3 @@
-// The signed queue client implements the small SQS data path used by this
-// worker. Queue management can continue to use the full AWS SDK.
 package worker
 
 import (
@@ -14,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -34,8 +33,23 @@ type SignedQueue struct {
 	signer      *v4.Signer
 }
 
+// Share idle connections across queues using the default transport settings.
+// Go's default of two idle connections per host leads to reconnects after bursts.
+var signedTransport = sync.OnceValue(func() http.RoundTripper {
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return http.DefaultTransport
+	}
+	tr := base.Clone()
+	tr.MaxIdleConnsPerHost = max(256, tr.MaxIdleConnsPerHost)
+	if tr.MaxIdleConns > 0 {
+		tr.MaxIdleConns = max(tr.MaxIdleConns, tr.MaxIdleConnsPerHost)
+	}
+	return tr
+})
+
 // NewSignedQueue accepts the service endpoint and the QueueUrl returned by SQS.
-// A nil transport uses http.DefaultTransport. Reuse a transport across jobs.
+// A nil transport uses a shared connection pool sized for concurrent workers.
 func NewSignedQueue(endpoint, queueURL, region string, credentials aws.CredentialsProvider, transport http.RoundTripper) (*SignedQueue, error) {
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Fragment != "" || u.RawQuery != "" {
@@ -45,7 +59,7 @@ func NewSignedQueue(endpoint, queueURL, region string, credentials aws.Credentia
 		return nil, fmt.Errorf("queue URL, region and credentials are required")
 	}
 	if transport == nil {
-		transport = http.DefaultTransport
+		transport = signedTransport()
 	}
 	return &SignedQueue{endpoint: endpoint, queueURL: queueURL, region: region, credentials: credentials, transport: transport, signer: v4.NewSigner()}, nil
 }

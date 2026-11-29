@@ -136,7 +136,7 @@ def stop_perf(proc, pid, folder):
                                stdout=output, stderr=subprocess.STDOUT, check=True)
 
 
-def run(mode, case, rep, *, variant=None, seconds=5, concurrency=None, size=1024, client_args=(), client_binary="queue-bench"):
+def run(mode, case, rep, *, variant=None, seconds=5, concurrency=None, size=1024, client_args=(), client_binary="queue-bench", warmup=1):
     label, rate, batch, clients, servers = case
     traced = label == "trace"
     folder = OUT / f"{variant or mode}-{label}-{rep}"
@@ -196,7 +196,7 @@ def run(mode, case, rep, *, variant=None, seconds=5, concurrency=None, size=1024
                 extra.append("-individual-deletes")
         with (folder/"client.log").open("w") as log:
             subprocess.run(["/usr/bin/time","-f","%U %S","-o",folder/"client-cpu.txt",*bench,"-rate",str(rate),
-                            "-batch-size",str(batch),*extra,*client_args,"-warmup","1","-seconds",str(seconds),"-output",folder/"samples.csv",
+                            "-batch-size",str(batch),*extra,*client_args,"-warmup",str(warmup),"-seconds",str(seconds),"-output",folder/"samples.csv",
                             *(["-cpu-profile",folder/"client.pprof"] if traced else [])],
                            env=env, check=True, stdout=log, stderr=subprocess.STDOUT)
         b = snapshot(pid)
@@ -212,7 +212,7 @@ def run(mode, case, rep, *, variant=None, seconds=5, concurrency=None, size=1024
             for top in ("flat", "cum"):
                 (folder/f"client-{top}.txt").write_text(command("go","tool","pprof","-top",
                      *(["-cum"] if top == "cum" else []),"-nodecount=55",BIN/"queue-bench",folder/"client.pprof")+"\n")
-        attempts=rate*(seconds+1)
+        attempts=rate*(seconds+warmup)
         cpu=[float(v) for v in (folder/"client-cpu.txt").read_text().split()]
         stats = summarize_samples(folder/"samples.csv", rate*seconds)
         stats.update(mode=mode, case=label, rep=rep, rate=rate, batch=batch, broker_cpus=broker_cpus,
