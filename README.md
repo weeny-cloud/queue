@@ -92,6 +92,13 @@ The endpoint speaks the AWS JSON 1.0 SQS protocol. The checks exercise the AWS C
 
 This is an SQS subset. AWS IAM policies, AWS KMS, fair-queue scheduling, tags, cross-account access and streaming are outside its current scope. See [Amazon’s delivery semantics](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/standard-queues.html).
 
+## Other open-source queues
+
+- **LavinMQ** is a message broker for AMQP workloads and the main comparison in our individual-message tests. [LavinMQ](https://github.com/cloudamqp/lavinmq) · [Benchmark and method](bench/results/individual-path/README.md)
+- **RabbitMQ** offers AMQP routing and durable replicated quorum queues. [RabbitMQ quorum queues](https://www.rabbitmq.com/docs/quorum-queues)
+- **ElasticMQ** exposes an SQS-compatible interface for standalone or embedded use, with optional on-disk message storage. [ElasticMQ](https://github.com/softwaremill/elasticmq#persisting-queues-and-messages-to-sql-database)
+- **NATS JetStream** offers persistent streams, independent consumers, and replay for workloads that need a retained event history. [NATS JetStream](https://docs.nats.io/concepts/jetstream)
+
 ## Reproduce the experiments
 
 Use a disposable Linux machine with Docker, Bash and Go (version in `bench/go.mod`). Docker Desktop runs are useful for development. Keep enough free Docker storage for the images, builder, and several GiB of backlog data.
