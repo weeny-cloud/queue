@@ -179,3 +179,72 @@ func TestConcurrencyIncludesDeletesAwaitingConfirmation(t *testing.T) {
 		t.Fatalf("reserved %d, leased %d", reserved, leased.Load())
 	}
 }
+
+// A poller can be stuck in a long poll when one of its earlier jobs finishes.
+// Another poller should be able to spend that newly released slot.
+func TestConfirmedSlotAvailableWhileOriginalPollIsBlocked(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	type receive struct {
+		slots int32
+		reply chan []types.Message
+	}
+	requests := make(chan receive)
+	finishFast := make(chan struct{})
+	client := stub{
+		poll: func(ctx context.Context, n int32) ([]types.Message, error) {
+			req := receive{n, make(chan []types.Message, 1)}
+			select {
+			case requests <- req:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			select {
+			case jobs := <-req.reply:
+				return jobs, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		},
+		remove: func(string) error { return nil },
+	}
+	w := Worker{Client: client, QueueURL: "q", Concurrency: 20, Handle: func(ctx context.Context, m types.Message) error {
+		if *m.ReceiptHandle == "fast" {
+			select {
+			case <-finishFast:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		<-ctx.Done()
+		return ctx.Err()
+	}}
+	exited := make(chan error, 1)
+	go func() { exited <- w.Run(ctx) }()
+	defer func() { cancel(); <-exited }()
+	next := func(want int32) receive {
+		t.Helper()
+		select {
+		case req := <-requests:
+			if req.slots != want {
+				t.Fatalf("requested %d slots, want %d", req.slots, want)
+			}
+			return req
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for a free receive slot")
+			return receive{}
+		}
+	}
+
+	first, second := next(10), next(10)
+	jobs := make([]types.Message, 19)
+	for i := range jobs {
+		jobs[i] = msg(fmt.Sprint(i))
+	}
+	jobs[0] = msg("fast")
+	first.reply <- jobs[:9]
+	next(1) // Leave the first poller blocked on this request.
+	second.reply <- jobs[9:]
+	close(finishFast)
+	next(1) // The second poller can use the first poller's confirmed slot.
+}
