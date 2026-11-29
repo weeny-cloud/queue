@@ -196,9 +196,9 @@ impl Server {
         let (reply, rx) = oneshot::channel();
         self.tx
             .send(Job {
+                work: api::Work::prepare(op, &p),
                 #[cfg(feature = "bench-trace")]
                 queued: Some(std::time::Instant::now()),
-                work: api::Work::prepare(op, &p),
                 op: op.into(),
                 p: p.clone(),
                 reply,

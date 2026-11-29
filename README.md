@@ -17,6 +17,8 @@ The regular build can also select it with `serve --journal --data-dir ./journal-
 
 ## Run a worker against it
 
+The [Go worker](worker/) consumes available jobs and deletes completed receipts without a batch timer. With 96 individual publishers and a 160-job worker limit, a two-CPU journal broker completed 9,998.4–9,998.9 jobs/s in two minute-long staging trials. [Worker benchmarks and sparse-job latency](bench/results/ready-worker/README.md).
+
 Build with stable Rust using `cargo build --release --locked`, or download a Linux binary from the [alpha releases](https://github.com/weeny-cloud/queue/releases). The archives include the executable, systemd unit and dependency licenses. On x86-64 Linux:
 
 ```sh
@@ -96,5 +98,3 @@ PYTHON=.venv/bin/python bash tests/qualify.sh
 ```
 
 The crash test reconciles externally confirmed sends and deletes, and counts interrupted operations separately. The VM fixture kills only a disposable QEMU guest with an ext4 disk image, then boots it again. The disk-full fixture fills a small dedicated filesystem and reconciles the successful sends after freeing a reserve. The backlog test inserts one million distinct 1 KiB messages, holds one in a hundred during drain, then releases their leases and verifies redelivery. Set `MESSAGES=10000` for a shorter trial.
-
-The [Go worker](worker/) processes SQS jobs concurrently and groups ready acknowledgements without a batch timer.
