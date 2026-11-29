@@ -5,11 +5,11 @@ on:
     branches: [perf/trace-brokers]
 jobs:
   profile:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[meter]') || contains(github.event.head_commit.message, '[worker-meter]') || contains(github.event.head_commit.message, '[paired-meter]')
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[meter]') || contains(github.event.head_commit.message, '[worker-meter]') || contains(github.event.head_commit.message, '[paired-meter]') || contains(github.event.head_commit.message, '[stack-meter]')
     strategy:
       fail-fast: false
       matrix:
-        workload: ${{ fromJSON(contains(github.event.head_commit.message, '[worker-meter]') && '["workers"]' || contains(github.event.head_commit.message, '[paired-meter]') && '["paired"]' || '["paired","split","workers"]') }}
+        workload: ${{ fromJSON(contains(github.event.head_commit.message, '[worker-meter]') && '["workers"]' || contains(github.event.head_commit.message, '[paired-meter]') && '["paired"]' || contains(github.event.head_commit.message, '[stack-meter]') && '["stacks"]' || '["paired","split","workers"]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -33,7 +33,7 @@ jobs:
       - run: |
           perf_bin=$(find /usr/lib/linux-tools -name perf -type f 2>/dev/null | sort -V | tail -1) || true
           args=()
-          case "$WORKLOAD" in split) args+=(--split-batches) ;; workers) args+=(--workers) ;; esac
+          case "$WORKLOAD" in split) args+=(--split-batches) ;; workers) args+=(--workers) ;; stacks) args+=(--stacks) ;; esac
           sudo env "PATH=$PATH" "HOME=$RUNNER_TEMP" "BENCH_PERF=${perf_bin:-perf}" python3 bench/profile/run.py "$RUNNER_TEMP/queue-profile" "${args[@]}"
         env:
           WORKLOAD: ${{ matrix.workload }}

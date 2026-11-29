@@ -29,6 +29,7 @@ CASES = [("low", 1000, 1, 2, 2), ("single", 10000, 1, 2, 2),
          ("batch", 10000, 10, 2, 2), ("trace", 10000, 1, 2, 2)]
 SPLIT = "--split-batches" in sys.argv[2:]
 WORKERS = "--workers" in sys.argv[2:]
+STACKS = "--stacks" in sys.argv[2:]
 POOL_CASES = [(name, 10000, 1, 2, 2) for name in ("p32w32","p32w64","p32w128","p64w32")]
 SPLIT_CASES = [("single", 10000, 1, 2, 2), ("publish10", 10000, 10, 2, 2),
                ("workers10", 10000, 1, 2, 2), ("pull10", 10000, 1, 2, 2),
@@ -123,11 +124,16 @@ def stop_perf(proc, pid, folder):
         return
     if proc.poll() is None:
         proc.send_signal(signal.SIGINT)
-    if proc.wait() == 0:
-        with (folder/"broker-cpu.txt").open("w") as output:
-            subprocess.run([PERF, "report","--stdio","--no-children","--percent-limit","0.5",
-                            "-g","none","--symfs",f"/proc/{pid}/root","-i",folder/"broker.perf.data"],
-                           stdout=output, stderr=subprocess.STDOUT)
+    proc.wait()
+    data = folder/"broker.perf.data"
+    # SIGINT can produce a signal exit status after perf has flushed valid samples.
+    if data.exists() and data.stat().st_size:
+        for args, filename in [(["--no-children"],"broker-cpu.txt"),
+                               (["--children"],"broker-inclusive.txt")]:
+            with (folder/filename).open("w") as output:
+                subprocess.run([PERF,"report","--stdio","--sort","dso,symbol","--percent-limit","0.5",
+                                *args,"-g","none","--symfs",f"/proc/{pid}/root","-i",data],
+                               stdout=output, stderr=subprocess.STDOUT, check=True)
 
 
 def run(mode, case, rep):
@@ -227,8 +233,8 @@ if __name__ == "__main__":
     save(OUT/"environment.json", dict(cpu=command("lscpu"), topology=command("lscpu","-e=CPU,CORE,SOCKET"), filesystem=command("findmnt","-T","/var/lib/docker"),
          kernel=command("uname","-a"), commit=command("git","rev-parse","HEAD"), assigned=CPUS,
          images={k:command("docker","inspect","-f","{{.Id}}",v) for k,v in IMAGE.items()}))
-    for rep in range(1,4):
-        cases = SPLIT_CASES if SPLIT else POOL_CASES if WORKERS else CASES
+    for rep in range(1, 2 if STACKS else 4):
+        cases = [CASES[-1]] if STACKS else SPLIT_CASES if SPLIT else POOL_CASES if WORKERS else CASES
         for case in cases if rep % 2 else reversed(cases):
             for mode in (("journal",) if SPLIT else ("journal","lavinmq") if rep%2 else ("lavinmq","journal")):
                 run(mode,case,rep)
