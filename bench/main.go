@@ -34,7 +34,8 @@ func main() {
 	rate := flag.Int("rate", 100, "offered messages/sec")
 	seconds := flag.Int("seconds", 10, "measurement duration")
 	warmup := flag.Int("warmup", 2, "warmup duration, excluded from CSV")
-	workers := flag.Int("concurrency", 32, "concurrent producers and consumers")
+	workers := flag.Int("concurrency", 32, "concurrent producers and default consumer count")
+	consumers := flag.Int("consumers", 0, "independent consumer count (defaults to concurrency)")
 	size := flag.Int("size", 1024, "payload bytes")
 	output := flag.String("output", "samples.csv", "raw sample path")
 	group := flag.Int("batch-size", 1, "maximum messages per publish and receive window (1 to 10)")
@@ -46,6 +47,9 @@ func main() {
 	individualDeletes := flag.Bool("individual-deletes", false, "delete each SQS receipt separately after a batched receive")
 	meterFile := flag.String("http-meter", "", "record SQS call counts and time to response headers")
 	flag.Parse()
+	if *consumers == 0 {
+		*consumers = *workers
+	}
 	if *workersGroup == 0 {
 		*workersGroup = *group
 	}
@@ -72,7 +76,7 @@ func main() {
 		}
 		return
 	}
-	if *workersGroup < 1 || *workersGroup > 10 || *group < 1 || *group > 10 || *rate < 1 || *seconds < 1 || *workers < 1 || *size < 12 {
+	if *workersGroup < 1 || *workersGroup > 10 || *group < 1 || *group > 10 || *rate < 1 || *seconds < 1 || *workers < 1 || *consumers < 1 || *size < 12 {
 		log.Fatal("invalid benchmark parameters")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(*warmup+*seconds)*time.Second+90*time.Second)
@@ -86,8 +90,8 @@ func main() {
 	case "sqs":
 		// Explicit endpoint and fixture keys: this harness cannot accidentally use an AWS account.
 		transport := http.DefaultTransport.(*http.Transport).Clone()
-		transport.MaxIdleConns = 4 * (*workers)
-		transport.MaxIdleConnsPerHost = 4 * (*workers)
+		transport.MaxIdleConns = 2 * (*workers + *consumers)
+		transport.MaxIdleConnsPerHost = 2 * (*workers + *consumers)
 		var wire http.RoundTripper = transport
 		if *meterFile != "" {
 			meter = &httpMeter{base: transport}
@@ -121,6 +125,8 @@ func main() {
 				_, e := client.SendMessage(c, &sqs.SendMessageInput{QueueUrl: q.QueueUrl, MessageBody: &b})
 				return e
 			})
+		}
+		for i := 0; i < *consumers; i++ {
 			receivers = append(receivers, func(c context.Context, receive func(string) func()) error {
 				for c.Err() == nil {
 					r, e := client.ReceiveMessage(c, &sqs.ReceiveMessageInput{QueueUrl: q.QueueUrl, WaitTimeSeconds: 1, MaxNumberOfMessages: int32(*workersGroup)})
@@ -212,6 +218,8 @@ func main() {
 				}
 				return nil
 			})
+		}
+		for i := 0; i < *consumers; i++ {
 			sub, e := conn.Channel()
 			if e != nil {
 				log.Fatal(e)
@@ -246,7 +254,7 @@ func main() {
 	}
 	defer cleanup()
 	if *unlimited {
-		if *workers != 1 || *group != 1 {
+		if *workers != 1 || *consumers != 1 || *group != 1 || *workersGroup != 1 {
 			log.Fatal("unlimited workload requires one publisher and one consumer")
 		}
 		throughput(ctx, senders[0], receivers[0], time.Duration(*seconds)*time.Second, *size)

@@ -7,7 +7,6 @@ import os
 import shutil
 import signal
 import socket
-import statistics
 import struct
 import subprocess
 import sys
@@ -29,6 +28,8 @@ CASES = [("low", 1000, 1, 2, 2), ("single", 10000, 1, 2, 2),
          ("client1", 10000, 1, 1, 2), ("broker1", 10000, 1, 2, 1),
          ("batch", 10000, 10, 2, 2), ("trace", 10000, 1, 2, 2)]
 SPLIT = "--split-batches" in sys.argv[2:]
+WORKERS = "--workers" in sys.argv[2:]
+POOL_CASES = [(name, 10000, 1, 2, 2) for name in ("p32w32","p32w64","p32w128","p64w32")]
 SPLIT_CASES = [("single", 10000, 1, 2, 2), ("publish10", 10000, 10, 2, 2),
                ("workers10", 10000, 1, 2, 2), ("pull10", 10000, 1, 2, 2),
                ("batch", 10000, 10, 2, 2)]
@@ -91,13 +92,13 @@ def summarize_samples(path, expected):
     return stats
 
 
-def dump_stages(name):
+def dump_stages(name, prior_reports=0):
     command("docker", "kill", "--signal=USR1", name)
     for _ in range(40):
         log = subprocess.run(["docker", "logs", name], capture_output=True, text=True, check=True)
         lines = [s.removeprefix("WQ_PROFILE ") for s in (log.stdout+log.stderr).splitlines()
                  if s.startswith("WQ_PROFILE ")]
-        if lines:
+        if len(lines) > prior_reports:
             return json.loads(lines[-1]), len(lines)
         time.sleep(.025)
     raise RuntimeError("broker did not return scope timings")
@@ -174,6 +175,11 @@ def run(mode, case, rep):
             perf = start_perf(pid, folder)
         a = snapshot(pid)
         extra = []
+        if WORKERS:
+            pubs, subs = label[1:].split("w")
+            extra = ["-concurrency",pubs,"-consumers",subs]
+            if mode == "journal":
+                extra += ["-http-meter",folder/"http.json"]
         if SPLIT:
             recv = 10 if label in {"workers10","pull10","batch"} else 1
             extra = ["-receive-batch", str(recv), "-http-meter", folder/"http.json"]
@@ -190,8 +196,7 @@ def run(mode, case, rep):
             after_io = io_stats(folder/"io.bin")
             save(folder/"storage.json", {"before":before_io,"after":after_io})
             if mode == "journal":
-                after_stages, reports = dump_stages(name)
-                assert reports > before_reports
+                after_stages, _ = dump_stages(name, before_reports)
                 save(folder/"stages.json", {"before":before_stages,"after":after_stages})
             stop_perf(perf,pid,folder)
             perf = None
@@ -219,11 +224,11 @@ def run(mode, case, rep):
 if __name__ == "__main__":
     for img in IMAGE.values():
         command("docker","pull",img)
-    save(OUT/"environment.json", dict(cpu=command("lscpu"), filesystem=command("findmnt","-T","/var/lib/docker"),
+    save(OUT/"environment.json", dict(cpu=command("lscpu"), topology=command("lscpu","-e=CPU,CORE,SOCKET"), filesystem=command("findmnt","-T","/var/lib/docker"),
          kernel=command("uname","-a"), commit=command("git","rev-parse","HEAD"), assigned=CPUS,
          images={k:command("docker","inspect","-f","{{.Id}}",v) for k,v in IMAGE.items()}))
     for rep in range(1,4):
-        cases = SPLIT_CASES if SPLIT else CASES
+        cases = SPLIT_CASES if SPLIT else POOL_CASES if WORKERS else CASES
         for case in cases if rep % 2 else reversed(cases):
             for mode in (("journal",) if SPLIT else ("journal","lavinmq") if rep%2 else ("lavinmq","journal")):
                 run(mode,case,rep)
