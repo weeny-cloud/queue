@@ -4,10 +4,11 @@ on:
     branches: [perf/signed-requests]
   workflow_dispatch:
     inputs:
-      headroom:
-        description: Compare the Go worker with LavinMQ at 10k and 20k offered jobs/s
-        type: boolean
-        default: false
+      suite:
+        description: Select the paired benchmark experiment
+        type: choice
+        options: [requests, headroom, worker-probe]
+        default: requests
 jobs:
   compare:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[request-bench]')
@@ -16,13 +17,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        workload: ${{ fromJSON(inputs.headroom && '["headroom"]' || '["quiet","load"]') }}
+        workload: ${{ fromJSON(inputs.suite == 'worker-probe' && '["worker-probe"]' || inputs.suite == 'headroom' && '["headroom"]' || '["quiet","load"]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        if: matrix.workload != 'headroom'
+        if: matrix.workload == 'quiet' || matrix.workload == 'load'
         with:
           ref: a7267f0ce4693b91f7c2af176a34c2da76a703f4
           path: baseline
@@ -32,15 +33,15 @@ jobs:
           cache-dependency-path: bench/go.sum
       - run: |
           mkdir -p target
-          if [[ "$WORKLOAD" != headroom ]]; then
+          if [[ "$WORKLOAD" = quiet || "$WORKLOAD" = load ]]; then
             cargo build --release --locked --no-default-features --manifest-path baseline/Cargo.toml
             cp baseline/target/release/weeny-queue target/baseline
           fi
           cargo build --release --locked --no-default-features
           cp target/release/weeny-queue target/candidate
           (cd bench && go build -o ../target/queue-bench .)
-          if [[ "$WORKLOAD" = headroom ]]; then
-            sudo env "PATH=$PATH" python3 bench/profile/headroom.py "$RUNNER_TEMP/results"
+          if [[ "$WORKLOAD" = headroom || "$WORKLOAD" = worker-probe ]]; then
+            sudo env "PATH=$PATH" python3 bench/profile/headroom.py "$RUNNER_TEMP/results" "$WORKLOAD"
           else
             sudo env "PATH=$PATH" python3 bench/profile/request_pass.py "$RUNNER_TEMP/results" "$WORKLOAD"
           fi
