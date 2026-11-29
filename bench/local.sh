@@ -22,8 +22,8 @@ for mode in ${MODES:-sqlite segments rabbitmq lavinmq}; do
   docker run --rm -v "$volume:/probe" -v "$root/target/queue-bench-linux:/usr/local/bin/bench:ro" "$runner" bench -probe-file /probe/wq-sync-probe >"$out/$mode-fsync.csv"
   queue_type=classic
   case "$mode" in
-    sqlite|segments)
-      extra=(); if [[ $mode = segments ]]; then extra+=(--segments); fi
+    sqlite|segments|journal)
+      extra=(); if [[ $mode = segments ]]; then extra+=(--segments); elif [[ $mode = journal ]]; then extra+=(--journal); fi
       kind=sqs; endpoint=http://broker:9324
       docker run -d "${flags[@]}" -v "$root/target/queue-linux-bench:/usr/local/bin/wq:ro" -v "$volume:/data" -e WEENY_QUEUE_ACCESS_KEY=bench -e WEENY_QUEUE_SECRET_KEY=bench-secret "$runner" wq serve --data-dir /data --listen 0.0.0.0:9324 --public-url "$endpoint" ${extra[@]+"${extra[@]}"} >/dev/null
       ;;
@@ -38,15 +38,31 @@ for mode in ${MODES:-sqlite segments rabbitmq lavinmq}; do
       ;;
   esac
   docker inspect "$broker" --format '{{.Image}} {{.HostConfig.Memory}} {{.HostConfig.NanoCpus}}' > "$out/$mode-environment.txt"
-  bench(){ docker run --rm --network "$network" --cpus 4 -v "$root/target/queue-bench-linux:/usr/local/bin/bench:ro" -v "$out:/out" "$runner" bench -broker "$kind" -queue-type "$queue_type" -endpoint "$endpoint" "$@"; }
+  bench(){ docker run --rm --network "$network" --cpus 4 -v "$root/target/queue-bench-linux:/usr/local/bin/bench:ro" -v "$out:/out" "$runner" sh -ec 'bench "$@"; cat /sys/fs/cgroup/cpu.stat' -- -broker "$kind" -queue-type "$queue_type" -endpoint "$endpoint" "$@"; }
   ready=false; for attempt in {1..12};do if bench -rate 2 -seconds 1 -warmup 0 -concurrency 1 -output /tmp/smoke.csv >>"$out/$mode-ready.log" 2>&1;then ready=true;break;fi;sleep 1;done
   if ! $ready;then docker logs --tail 15 "$broker";tail -4 "$out/$mode-ready.log";exit 1;fi
+  if [[ ${UPSTREAM_ONLY:-0} = 1 ]];then
+
+    for size in 16 1024; do
+      case "$mode" in
+        lavinmq) docker run --rm --network "$network" --cpus 4 --entrypoint lavinmqperf cloudamqp/lavinmq:2.11.2 amqp throughput --uri="$endpoint" -x 1 -y 1 -s "$size" -z 120 >"$out/lavinmq-upstream-$size.txt";;
+        journal) bench -unlimited -concurrency 1 -size "$size" -seconds 120 >"$out/journal-upstream-$size.txt";;
+        *) echo "UPSTREAM_ONLY supports journal and lavinmq"; exit 1;;
+      esac
+    done
+    cleanup
+    continue
+  fi
+  rates=${RATES:-100 1000}
+  if [[ $mode = journal || $mode = lavinmq ]];then rates="$rates ${HIGH_RATES:-}"; fi
   for rep in $(seq "${REPS:-5}");do
-   for rate in ${RATES:-100 1000}; do
+   for rate in $rates; do
     tag="$mode-$rate-$rep"; echo "$tag"
-    bench -rate "$rate" -seconds "${SECONDS_PER_RUN:-10}" -warmup 2 -output "/out/$tag.csv" | tee "$out/$tag.log"
+    bench -batch-size "${BATCH_SIZE:-1}" -rate "$rate" -seconds "${SECONDS_PER_RUN:-10}" -warmup 2 -output "/out/$tag.csv" | tee "$out/$tag.log"
     gzip "$out/$tag.csv"
     docker exec "$broker" cat /sys/fs/cgroup/memory.current >"$out/$tag.memory" || true
+    docker exec "$broker" cat /sys/fs/cgroup/memory.stat >"$out/$tag.memory-stat"
+    docker exec "$broker" cat /proc/1/smaps_rollup >"$out/$tag.smaps"
    done
   done
   docker exec "$broker" sh -c 'cat /sys/fs/cgroup/cpu.stat; cat /sys/fs/cgroup/memory.peak;cat /sys/fs/cgroup/io.stat' > "$out/$mode-cgroup.txt" || true

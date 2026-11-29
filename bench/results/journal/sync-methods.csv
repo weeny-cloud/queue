@@ -1,0 +1,7 @@
+mode,jobs_per_barrier,repetitions,median_p50_us,median_p99_us
+append,1,6,102.0,196.3
+append,16,6,135.1,196.0
+mapped,1,6,38.2,159.4
+mapped,16,6,138.1,193.5
+presized,1,6,37.6,195.7
+presized,16,6,144.0,172.8

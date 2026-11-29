@@ -1,5 +1,7 @@
 # Linux queue benchmark · 28 November 2026
 
+For the subsequent SQLite-free design, see the [journal versus LavinMQ experiments](journal/README.md).
+
 Each row summarizes five ten-second runs at each offered rate. Values are median run p99 in milliseconds. Both rates used individual 1 KiB sends and 32 waiting workers. All 275,000 measured jobs completed. Run logs reported zero duplicate deliveries and zero request errors.
 
 | Broker | Send at 100/s | Delivery at 100/s | Send at 1,000/s | Delivery at 1,000/s | End memory at 1,000/s |

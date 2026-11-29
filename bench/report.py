@@ -13,7 +13,9 @@ def summarize(source):
     if any(row["confirm_ns"]<=0 or row["done_ns"]<=0 for row in rows):raise ValueError(f"incomplete run {source}")
     mode,rate,rep=source.name.split(".")[0].rsplit("-",2)
     result={"broker":mode,"rate":int(rate),"rep":int(rep),"samples":len(rows)}
-    for name,stop,start in [("send","confirm_ns","scheduled_ns"),("delivery","delivery_ns","scheduled_ns"),("dispatch_lag","start_ns","scheduled_ns"),("roundtrip","confirm_ns","start_ns"),("complete","done_ns","scheduled_ns")]:
+    for row in rows:
+        row["both_ns"]=max(row["confirm_ns"],row["delivery_ns"])
+    for name,stop,start in [("confirmed_delivery","both_ns","scheduled_ns"),("send","confirm_ns","scheduled_ns"),("delivery","delivery_ns","scheduled_ns"),("dispatch_lag","start_ns","scheduled_ns"),("roundtrip","confirm_ns","start_ns"),("complete","done_ns","scheduled_ns")]:
         vals=[(r[stop]-r[start])/1e6 for r in rows]
         for p in [.5,.95,.99,.999]:result[f"{name}_p{p*100:g}_ms"]=round(percentile(vals,p),4)
     result["completed_per_second"]=round(len(rows)*1e9/(max(r["done_ns"] for r in rows)-min(r["scheduled_ns"] for r in rows)),2)

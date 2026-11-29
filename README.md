@@ -4,6 +4,17 @@ A single-node work queue for Linux. Send a job with an existing SQS client, give
 
 At 1,000 individual 1 KiB jobs/s on the measured Linux host, SQLite used **9.3 MiB** of end-of-run cgroup memory, with **2.75 ms p99** from scheduled send to confirmation and **2.73 ms p99** to delivery. LavinMQ delivered at **1.23 ms p99** on the same host. Under a 1 GiB limit, Weeny filled one million jobs in 103 seconds and drained them in 132 seconds. [Full benchmark, raw measurements and recovery results](bench/results/README.md).
 
+## Try the SQLite-free journal
+
+This branch includes an experimental append-only storage engine. To build a binary containing only the journal engine, run:
+
+```sh
+cargo build --release --locked --no-default-features
+./target/release/weeny-queue serve --data-dir ./journal-data
+```
+
+The regular build can also select it with `serve --journal --data-dir ./journal-data`. Use a fresh directory. Each format has its own recovery implementation. The public alpha-1 downloads use SQLite. The journal currently keeps one scheduling entry per live job in RAM and reads the bodies from disk. Space reclamation rewrites the live set and can pause requests on large queues. In three ten-second runs at an offered 20,000 jobs/s with batches of ten, the journal completed 19,997 jobs/s with 2.94 ms p99 delivery. LavinMQ completed 19,998 with 1.92 ms p99. The [individual-message results, native AMQP comparison and crash tests](bench/results/journal/README.md) show where the gap widens.
+
 ## Run a worker against it
 
 Build with stable Rust using `cargo build --release --locked`, or download a Linux binary from the [alpha releases](https://github.com/weeny-cloud/queue/releases). The archives include the executable, systemd unit and dependency licenses. On x86-64 Linux:
@@ -74,7 +85,7 @@ python3 bench/report.py bench/runs/local bench/runs/local
 
 The comparison uses 1 KiB messages at fixed offered rates. A separate Go process timestamps scheduled send, actual issue, publisher confirmation, delivery, and delete/ack on one monotonic clock. The AMQP fixtures use durable queues, persistent messages, publisher confirms, prefetch one and manual consumer acknowledgements. RabbitMQ runs once with a classic queue and once with a single-member quorum queue. The SQS client signs individual requests and long-polls. Each broker gets two CPUs and 1 GiB. The client gets four CPUs. Each run includes a warmup. CSV timestamps and per-run logs accompany summary percentiles. The AMQP acknowledgement is returned to the client's socket; SQS DeleteMessage includes a server response. Compare send and delivery independently.
 
-The benchmark build adds `--segments`, which stores immutable payloads in checksummed 4 MiB files with a transactional SQLite index for leases and offsets. Compaction moves live records, syncs their new location, commits their references and only then unlinks the old file. Fully written records from aborted transactions remain unreachable. This candidate is available for experiments; default distribution builds expose one engine.
+The benchmark build adds `--segments`, which stores immutable payloads in checksummed 4 MiB files with a transactional SQLite index for leases and offsets. Compaction moves live records, syncs their new location, commits their references and only then unlinks the old file. Fully written records from aborted transactions remain unreachable. That hybrid candidate requires `--features bench-segments`. The independent journal has its own log format and can run in a build with no SQLite dependency.
 
 ### Recovery and backlog
 

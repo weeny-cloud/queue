@@ -29,6 +29,7 @@ impl Error {
         json!({"__type": self.code, "message": self.message})
     }
 }
+#[cfg(feature = "sqlite")]
 impl From<rusqlite::Error> for Error {
     fn from(e: rusqlite::Error) -> Self {
         Self::internal(e)

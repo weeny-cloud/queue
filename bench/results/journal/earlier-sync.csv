@@ -1,0 +1,7 @@
+broker,offered_jobs_per_s,repetitions,p99_send_ms,p99_delivery_ms,p99_both_ms,completed_jobs_per_s,end_memory_MiB,min_p99_delivery_ms,max_p99_delivery_ms
+journal,100,5,1.976,1.991,,100.1,24.5,1.9159,2.0969
+journal,1000,5,1.638,1.635,,1000.0,29.3,1.6088,1.6575
+lavinmq,100,5,1.554,1.303,,100.1,18.9,1.2967,1.377
+lavinmq,1000,5,1.317,1.166,,1000.1,19.0,1.1573,1.1746
+sqlite,100,5,2.095,2.06,,100.1,8.4,1.9586,2.1942
+sqlite,1000,5,1.716,1.715,,1000.0,8.6,1.5953,1.7547
