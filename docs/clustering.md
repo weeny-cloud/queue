@@ -25,6 +25,8 @@ The example assumes a private, trusted network for the peer connections and an H
 
 Each confirmed mutation is committed by OpenRaft after a durable majority stores the operation and the leader applies it. This covers messages, deletes, lease changes, queue settings, FIFO deduplication and replay tasks. With one member down, the remaining two can elect a leader and continue. A replica keeps a durable Raft log in a local SQLite WAL with FULL synchronization and rebuilds its journal projection from a durable snapshot and committed entries. The standalone journal build stays SQLite-free.
 
+For the release that adds queue tags and Standard message groups, stop all voters and back up their data directories before upgrading. Restart all voters on the new binary before resuming traffic. The upgraded data directories record the new replay format so an older voter refuses to open them. To roll back, restore the pre-upgrade directories for the whole cluster.
+
 During an election or quorum loss a gateway can return HTTP 503. A timed-out send can still commit. Use a FIFO deduplication ID on retries where duplicate enqueue matters. Workers may see a message again after its lease expires and should handle side effects idempotently.
 
 This alpha has fixed membership. Restart a node with its own retained directory. Treat permanently lost media as a failed voter. The two healthy members can continue, and replacing a voter or changing peer addresses requires an operator migration workflow beyond the fixed-membership CLI. Start a fresh cluster on dedicated storage and move workloads through the SQS interface if you need a new topology. Each cluster's peer addresses and public URL are bound to its data directories.

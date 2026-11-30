@@ -22,6 +22,56 @@ def recv(q, **kw):
     return client.receive_message(QueueUrl=q, **kw).get("Messages",[])
 def send(q,body,**kw):
     return client.send_message(QueueUrl=q,MessageBody=body,**kw)
+def check_tags_and_fair_queue():
+    from botocore.exceptions import ClientError
+
+    queue_name = name + "-fair"
+    q = client.create_queue(QueueName=queue_name, tags={"stage": "test", "remove": "me"})["QueueUrl"]
+    qs.append(q)
+    assert client.create_queue(QueueName=queue_name)["QueueUrl"] == q
+    assert client.create_queue(QueueName=queue_name, tags={"stage": "test", "remove": "me"})["QueueUrl"] == q
+    try:
+        client.create_queue(QueueName=queue_name, tags={"stage": "different"})
+    except ClientError as error:
+        assert error.response["Error"]["Code"] == "QueueAlreadyExists", error
+    else:
+        raise AssertionError("create accepted a different tag set")
+    client.tag_queue(QueueUrl=q, Tags={"stage": "updated", "owner": "parity"})
+    client.untag_queue(QueueUrl=q, TagKeys=["remove"])
+    assert client.list_queue_tags(QueueUrl=q)["Tags"] == {"stage": "updated", "owner": "parity"}
+    client.tag_queue(QueueUrl=q, Tags={"space": "two\twords", "empty": ""})
+    assert client.list_queue_tags(QueueUrl=q)["Tags"]["space"] == "two\twords"
+    try:
+        client.tag_queue(QueueUrl=q, Tags={"stage": "aws:reserved"})
+    except ClientError:
+        pass
+    else:
+        raise AssertionError("reserved tag value was accepted")
+    client.untag_queue(QueueUrl=q, TagKeys=["space", "empty", "stage", "owner"])
+    assert "Tags" not in client.list_queue_tags(QueueUrl=q)
+    assert "_tags" not in client.get_queue_attributes(QueueUrl=q, AttributeNames=["All"])["Attributes"]
+
+    for offset in (0, 10, 20):
+        sent = client.send_message_batch(QueueUrl=q, Entries=[
+            {"Id": str(i), "MessageBody": f"leased-{i}", "MessageGroupId": "hot"}
+            for i in range(offset, offset + 10)])
+        assert len(sent["Successful"]) == 10
+    leased = []
+    for _ in range(3):
+        leased.extend(recv(q, MaxNumberOfMessages=10, VisibilityTimeout=30,
+                           MessageSystemAttributeNames=["MessageGroupId"]))
+    assert len(leased) == 30 and all(m["Attributes"]["MessageGroupId"] == "hot" for m in leased)
+    send(q, "hot-backlog", MessageGroupId="hot")
+    send(q, "quiet", MessageGroupId="quiet")
+    send(q, "ungrouped")
+    first = recv(q, MaxNumberOfMessages=2, MessageSystemAttributeNames=["MessageGroupId"])
+    assert [m["Body"] for m in first] == ["quiet", "ungrouped"], first
+    assert first[0]["Attributes"]["MessageGroupId"] == "quiet"
+    assert "MessageGroupId" not in first[1].get("Attributes", {})
+    assert recv(q)[0]["Body"] == "hot-backlog"
+    print("PASS boto3 queue tags and Standard fair-queue group delivery")
+
+
 def check_fifo_and_replay():
     import json
     from botocore.exceptions import ClientError
@@ -73,6 +123,7 @@ def check_fifo_and_replay():
     print("PASS boto3 FIFO order, send and receive deduplication, replay and cancellation")
 
 try:
+    check_tags_and_fair_queue()
     import json
     dead=new(name+"-dead")
     arn=client.get_queue_attributes(QueueUrl=dead,AttributeNames=["QueueArn"])["Attributes"]["QueueArn"]

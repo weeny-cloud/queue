@@ -103,15 +103,23 @@ impl Machine {
             "Cluster mode requires a separate data directory"
         );
         let identity_path = dir.join("raft.identity");
-        if identity_path.exists() {
-            ensure!(
-                fs::read_to_string(identity_path)? == identity,
-                "Cluster identity or topology differs from its data directory"
-            );
-        } else {
-            // A marker binds the directory to this node and its static configuration.
+        // Older voters would silently skip tagged creates when replaying the
+        // log, then snapshot a projection missing the queue and its messages.
+        let current_identity = format!("{identity}\nsqs-parity-v1");
+        let upgrade_identity = match fs::read_to_string(&identity_path) {
+            Ok(saved) => {
+                ensure!(
+                    saved == identity || saved == current_identity,
+                    "Cluster identity or topology differs from its data directory"
+                );
+                saved == identity
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+            Err(e) => return Err(e.into()),
+        };
+        if upgrade_identity {
             let mut temp = File::create(dir.join("raft.identity.pending"))?;
-            temp.write_all(identity.as_bytes())?;
+            temp.write_all(current_identity.as_bytes())?;
             temp.sync_all()?;
             fs::rename(dir.join("raft.identity.pending"), identity_path)?;
             File::open(dir)?.sync_all()?;
@@ -232,6 +240,7 @@ impl RaftStateMachine<Types> for Machine {
                                 &request.args,
                                 state.time,
                                 request.nonce,
+                                request.aws_parity,
                             );
                         if let Ok(ref answer) = result {
                             state.wake.committed(&request.op, &request.args, answer);

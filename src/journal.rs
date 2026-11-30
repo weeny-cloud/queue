@@ -40,6 +40,8 @@ struct JobState {
     fifo: Option<fifo::Message>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     origin: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fair_group: Option<String>,
 }
 #[derive(Serialize, Deserialize)]
 struct AttemptLease {
@@ -57,6 +59,7 @@ enum Record {
     Drop(u64),
     Purge(u64),
     Put(u64, JobState),
+    FairPut(u64, JobState),
     Lease(u64, i64, i64, i64, String),
     Move(u64, u64, i64, i64),
     Visibility(u64, i64),
@@ -69,6 +72,17 @@ enum Record {
     Relocate(u64, u64, JobState),
     MoveTask(u64, redrive::Task),
     Replay(u64, redrive::Task, u64, u64, JobState),
+}
+impl Record {
+    fn standard_put(seq: u64, state: JobState) -> Self {
+        // Older binaries must refuse grouped Standard records on replay rather
+        // than discard tenant metadata while compacting them.
+        if state.fair_group.is_some() {
+            Self::FairPut(seq, state)
+        } else {
+            Self::Put(seq, state)
+        }
+    }
 }
 #[derive(Clone, Copy)]
 struct Location {
@@ -83,9 +97,52 @@ struct Entry {
 struct Queue {
     name: String,
     attrs: std::sync::Arc<Value>,
+    tag_bytes: u64,
     ready: BTreeSet<(i64, u64)>,
     fifo: Option<fifo::QueueState>,
+    fair: Option<FairQueue>,
 }
+// Index partitions only after a queue first receives a tenant-labelled message.
+#[derive(Default)]
+struct FairQueue {
+    groups: BTreeMap<String, BTreeSet<(i64, u64)>>,
+    ungrouped: BTreeSet<(i64, u64)>,
+    leases: BTreeSet<(i64, u64)>,
+}
+
+impl FairQueue {
+    fn insert(&mut self, seq: u64, state: &JobState) {
+        let position = (state.ready, seq);
+        if let Some(group) = &state.fair_group {
+            self.groups
+                .entry(group.clone())
+                .or_default()
+                .insert(position);
+        } else {
+            self.ungrouped.insert(position);
+        }
+        if state.receipt.is_some() {
+            self.leases.insert(position);
+        }
+    }
+
+    fn remove(&mut self, seq: u64, state: &JobState) {
+        let position = (state.ready, seq);
+        if let Some(group) = &state.fair_group {
+            let entries = self.groups.get_mut(group).expect("indexed tenant");
+            entries.remove(&position);
+            if entries.is_empty() {
+                self.groups.remove(group);
+            }
+        } else {
+            self.ungrouped.remove(&position);
+        }
+        if state.receipt.is_some() {
+            self.leases.remove(&position);
+        }
+    }
+}
+
 #[derive(Default)]
 struct Index {
     queues: HashMap<u64, Queue>,
@@ -98,6 +155,60 @@ struct Index {
     live_bytes: u64,
 }
 impl Index {
+    fn receive_standard(&self, q: u64, max: usize, now: i64) -> Vec<u64> {
+        let queue = &self.queues[&q];
+        let ready = queue
+            .ready
+            .range(..=(now, u64::MAX))
+            .filter(|(_, seq)| self.jobs[seq].state.expires > now);
+        let Some(fair) = &queue.fair else {
+            return ready.take(max).map(|(_, seq)| *seq).collect();
+        };
+        if fair.groups.is_empty() {
+            return ready.take(max).map(|(_, seq)| *seq).collect();
+        }
+        let mut leases = HashMap::<&str, usize>::new();
+        let mut total = 0;
+        for (_, seq) in fair.leases.range((
+            std::ops::Bound::Excluded((now, u64::MAX)),
+            std::ops::Bound::Unbounded,
+        )) {
+            let state = &self.jobs[seq].state;
+            if state.expires > now {
+                total += 1;
+                if let Some(group) = &state.fair_group {
+                    *leases.entry(group).or_default() += 1;
+                }
+            }
+        }
+        leases.retain(|_, count| *count >= 30 && *count > total / 10);
+        if leases.is_empty() {
+            return ready.take(max).map(|(_, seq)| *seq).collect();
+        }
+        let mut candidates = std::collections::BinaryHeap::with_capacity(max + 1);
+        for (weight, entries) in
+            std::iter::once((0, &fair.ungrouped)).chain(fair.groups.iter().map(
+                |(group, entries)| (leases.get(group.as_str()).copied().unwrap_or(0), entries),
+            ))
+        {
+            for &(time, seq) in entries
+                .range(..=(now, u64::MAX))
+                .filter(|(_, seq)| self.jobs[seq].state.expires > now)
+                .take(max)
+            {
+                candidates.push((weight, time, seq));
+                if candidates.len() > max {
+                    candidates.pop();
+                }
+            }
+        }
+        candidates
+            .into_sorted_vec()
+            .into_iter()
+            .map(|(_, _, seq)| seq)
+            .collect()
+    }
+
     fn allocate(&mut self) -> u64 {
         self.next += 1;
         self.next
@@ -107,6 +218,9 @@ impl Index {
         let s = &entry.state;
         let queue = self.queues.get_mut(&s.queue).expect("queue");
         queue.ready.remove(&(s.ready, seq));
+        if let Some(fair) = &mut queue.fair {
+            fair.remove(seq, s);
+        }
         if let Some(h) = &s.receipt {
             self.receipts.remove(h);
         }
@@ -120,7 +234,17 @@ impl Index {
     fn insert(&mut self, seq: u64, entry: Entry) {
         let s = &entry.state;
         let queue = self.queues.get_mut(&s.queue).expect("queue");
+        if s.fair_group.is_some() && queue.fair.is_none() {
+            let mut fair = FairQueue::default();
+            for &(_, existing) in &queue.ready {
+                fair.insert(existing, &self.jobs[&existing].state);
+            }
+            queue.fair = Some(fair);
+        }
         queue.ready.insert((s.ready, seq));
+        if let Some(fair) = &mut queue.fair {
+            fair.insert(seq, s);
+        }
         if let Some(fifo) = &mut queue.fifo {
             fifo.update(s, seq, &self.jobs, true);
         }
@@ -149,6 +273,9 @@ impl Index {
                 self.apply(Record::Queue(q, name, attrs), body);
             }
             Record::Queue(id, name, attrs) => {
+                let tag_bytes = attrs
+                    .get(api::TAG_METADATA)
+                    .map_or(0, |tags| tags.to_string().len() as u64);
                 self.next = self.next.max(id);
                 if let Some(q) = self.queues.get_mut(&id) {
                     let retention = attr(&attrs, "MessageRetentionPeriod");
@@ -156,6 +283,7 @@ impl Index {
                     let delay = attr(&attrs, "DelaySeconds");
                     let reschedule = q.fifo.is_some() && delay != attr(&q.attrs, "DelaySeconds");
                     q.attrs = attrs.into();
+                    q.tag_bytes = tag_bytes;
                     if changed {
                         for &(_, seq) in &q.ready {
                             let s = &mut self.jobs.get_mut(&seq).unwrap().state;
@@ -185,7 +313,9 @@ impl Index {
                             name,
                             fifo: api::is_fifo(&attrs).then(fifo::QueueState::default),
                             attrs: attrs.into(),
+                            tag_bytes,
                             ready: BTreeSet::new(),
+                            fair: None,
                         },
                     );
                 }
@@ -204,7 +334,7 @@ impl Index {
                 self.apply(Record::Dedup(state.queue, key, ack), body);
                 self.apply(Record::Put(seq, state), body);
             }
-            Record::Put(seq, state) => {
+            Record::Put(seq, state) | Record::FairPut(seq, state) => {
                 self.next = self.next.max(seq);
                 self.insert(seq, Entry { state, body });
             }
@@ -281,8 +411,9 @@ impl Index {
                 );
             }
             Record::Lease(seq, ready, count, first, receipt) => {
-                if self.jobs[&seq].state.fifo.is_some() {
-                    let mut entry = self.remove(seq).expect("leased FIFO message");
+                let state = &self.jobs[&seq].state;
+                if state.fifo.is_some() || self.queues[&state.queue].fair.is_some() {
+                    let mut entry = self.remove(seq).expect("leased message");
                     entry.state.receipt = Some(receipt);
                     entry.state.ready = ready;
                     entry.state.count = count;
@@ -303,8 +434,9 @@ impl Index {
                 s.first = first;
             }
             Record::Visibility(seq, ready) => {
-                if self.jobs[&seq].state.fifo.is_some() {
-                    let mut entry = self.remove(seq).expect("visible FIFO message");
+                let state = &self.jobs[&seq].state;
+                if state.fifo.is_some() || self.queues[&state.queue].fair.is_some() {
+                    let mut entry = self.remove(seq).expect("visible message");
                     entry.state.ready = ready;
                     self.insert(seq, entry);
                     return;
@@ -352,6 +484,7 @@ pub struct Journal {
     pending: Vec<u8>,
     #[cfg(feature = "cluster")]
     request_nonce: Option<(u128, u64)>,
+    legacy_request: bool,
 }
 impl Journal {
     pub fn open(dir: &Path) -> Result<Self> {
@@ -398,6 +531,7 @@ impl Journal {
             pending: Vec::new(),
             #[cfg(feature = "cluster")]
             request_nonce: None,
+            legacy_request: false,
         };
         store.recover()?;
         // A power loss before rename leaves the old journal authoritative.
@@ -513,14 +647,16 @@ impl Journal {
             .sum();
         let moved = self.advance_moves(now)?;
         self.flush()?;
-        if self.end > COMPACT_AT
-            && self.end
+        if self.end > COMPACT_AT {
+            let queue_metadata: u64 = self.index.queues.values().map(|q| 256 + q.tag_bytes).sum();
+            if self.end
                 > 4 * (self.index.live_bytes
                     + self.index.jobs.len() as u64 * 192
-                    + self.index.queues.len() as u64 * 256
+                    + queue_metadata
                     + live_retry_bytes)
-        {
-            timed!(COMPACT, self.compact())?;
+            {
+                timed!(COMPACT, self.compact())?;
+            }
         }
         Ok(moved)
     }
@@ -583,7 +719,12 @@ impl Journal {
             }
             for (&id, e) in &self.index.jobs {
                 let b = self.read(e.body)?;
-                let p = frame(&mut out, off, &Record::Put(id, e.state.clone()), &b)?;
+                let p = frame(
+                    &mut out,
+                    off,
+                    &Record::standard_put(id, e.state.clone()),
+                    &b,
+                )?;
                 off = p.offset + p.len as u64;
                 locations.push((id, p));
             }
@@ -631,7 +772,9 @@ impl Journal {
         args: &Value,
         now: i64,
         nonce: u128,
+        aws_parity: bool,
     ) -> Result<Value> {
+        self.legacy_request = !aws_parity;
         self.request_nonce = Some((nonce, 0));
         let answer = if op == "_maintenance" {
             self.maintain(now).map(|moved| {
@@ -645,6 +788,7 @@ impl Journal {
             self.run(ctx, op, args, now)
         };
         self.request_nonce = None;
+        self.legacy_request = false;
         self.append_pending()?;
         answer
     }
@@ -692,7 +836,7 @@ impl Journal {
             )
         };
         if op == "CreateQueue" {
-            if p.get("tags").is_some() {
+            if self.legacy_request && p.get("tags").is_some() {
                 return Err(Error::invalid("Queue tags unsupported"));
             }
             let mut attrs = defaults();
@@ -703,8 +847,15 @@ impl Journal {
                 ));
             }
             self.apply_attributes(ctx, &mut attrs, &common, name)?;
+            if let Some(tags) = p.get("tags") {
+                api::put_tags(&mut attrs, tags)?;
+            }
             if let Some(q) = self.index.names.get(name) {
-                if *self.index.queues[q].attrs != attrs {
+                if !api::same_queue_attributes(
+                    &self.index.queues[q].attrs,
+                    &attrs,
+                    p.get("tags").is_some(),
+                ) {
                     return Err(Error::bad(
                         "QueueAlreadyExists",
                         "Queue exists with different attributes",
@@ -745,9 +896,21 @@ impl Journal {
                 self.record(record, &[])?;
                 Ok(json!({}))
             }
+            "ListQueueTags" if !self.legacy_request => Ok(api::tags_response(&a)),
+            "TagQueue" | "UntagQueue" if !self.legacy_request => {
+                let mut attrs = (*a).clone();
+                if op == "TagQueue" {
+                    api::put_tags(&mut attrs, &p["Tags"])?;
+                } else {
+                    api::remove_tags(&mut attrs, &p["TagKeys"])?;
+                }
+                self.record(Record::Queue(q, name.to_owned(), attrs), &[])?;
+                Ok(json!({}))
+            }
             "GetQueueAttributes" => {
                 let names = p["AttributeNames"].as_array();
                 let mut attrs = (*a).clone();
+                attrs.as_object_mut().unwrap().remove(api::TAG_METADATA);
                 attrs["QueueArn"] = json!(ctx.arn(name));
                 if names.is_some_and(|names| {
                     names.iter().any(|name| {
@@ -831,6 +994,13 @@ impl Journal {
     }
     fn single(&mut self, q: u64, a: &Value, op: &str, p: &Value, now: i64) -> Result<Value> {
         if op == "SendMessage" {
+            if self.legacy_request && !api::is_fifo(a) && p.get("MessageGroupId").is_some() {
+                return Err(Error::bad(
+                    "UnsupportedOperation",
+                    "Fair-queue group IDs and message system attributes are unsupported",
+                ));
+            }
+            let group = api::fair_group(p, a)?;
             let (payload, md5, delay) = api::prepare_message(p, a)?;
             let fifo = self.index.queues[&q].fifo.as_ref();
             let meta = fifo
@@ -871,6 +1041,7 @@ impl Journal {
                     receipt: None,
                     fifo: meta,
                     origin: None,
+                    fair_group: group.map(str::to_owned),
                 };
                 let put = match dedup_key {
                     Some(key) => {
@@ -881,7 +1052,7 @@ impl Journal {
                         };
                         Record::FifoPut(seq, state, key, ack)
                     }
-                    None => Record::Put(seq, state),
+                    None => Record::standard_put(seq, state),
                 };
                 self.record(put, &serde_json::to_vec(&payload).map_err(Error::internal)?)?;
             }
@@ -965,14 +1136,7 @@ impl Journal {
         let ids: Vec<_> = if let Some(fifo) = &self.index.queues[&q].fifo {
             fifo.receive(&self.index.jobs, max, now)
         } else {
-            self.index.queues[&q]
-                .ready
-                .iter()
-                .take_while(|(t, _)| *t <= now)
-                .filter(|(_, id)| self.index.jobs[id].state.expires > now)
-                .take(max)
-                .map(|(_, id)| *id)
-                .collect()
+            self.index.receive_standard(q, max, now)
         };
         let mut jobs = Vec::with_capacity(ids.len());
         let mut leased = Vec::new();
@@ -1065,6 +1229,7 @@ impl Journal {
         let s = &entry.state;
         let body = serde_json::from_slice(&self.read(entry.body)?).map_err(Error::internal)?;
         let mut response = api::delivery(p, body, &s.id, receipt, s.sent, count, first)?;
+        api::add_group_attribute(p, &mut response, s.fair_group.as_deref());
         if let Some(meta) = &s.fifo {
             fifo::add_attributes(p, &mut response, meta, seq);
         }
@@ -1124,8 +1289,27 @@ fn interrupt_compaction(point: &str) {
 mod tests {
     use super::*;
 
+    // Other tests spawn interruption fixtures. On Linux a fork can briefly
+    // inherit an open writer lock before exec, even after the test closes it.
+    // Exercise immediate reopen in an exact-test process with no other tests.
+    fn isolate_reopen(test: &str) -> bool {
+        if std::env::var("WQ_JOURNAL_REOPEN_TEST").as_deref() == Ok(test) {
+            return false;
+        }
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("journal::tests::{test}")])
+            .env("WQ_JOURNAL_REOPEN_TEST", test)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        true
+    }
+
     #[test]
     fn increasing_retention_after_restart_preserves_only_live_messages() {
+        if isolate_reopen("increasing_retention_after_restart_preserves_only_live_messages") {
+            return;
+        }
         let path = std::env::temp_dir().join(format!("queue-retention-{}", Uuid::new_v4()));
         let ctx = Context {
             base: "http://localhost".into(),
@@ -1185,6 +1369,9 @@ mod tests {
 
     #[test]
     fn fifo_attempt_and_leases_recover_as_one_frame() {
+        if isolate_reopen("fifo_attempt_and_leases_recover_as_one_frame") {
+            return;
+        }
         let path = std::env::temp_dir().join(format!("queue-attempt-{}", Uuid::new_v4()));
         let ctx = Context {
             base: "http://localhost".into(),
@@ -1302,6 +1489,9 @@ mod tests {
 
     #[test]
     fn compact_interruption_preserves_active_leases() {
+        if isolate_reopen("compact_interruption_preserves_active_leases") {
+            return;
+        }
         if let Some(path) = std::env::var_os("WQ_JOURNAL_FIXTURE") {
             Journal::open(Path::new(&path)).unwrap().compact().unwrap();
             panic!("expected interruption");
@@ -1363,6 +1553,9 @@ mod tests {
 
     #[test]
     fn replay_after_compaction_and_incomplete_append() {
+        if isolate_reopen("replay_after_compaction_and_incomplete_append") {
+            return;
+        }
         let path = std::env::temp_dir().join(format!("queue-journal-{}", Uuid::new_v4()));
         let ctx = Context {
             base: "http://localhost".into(),
@@ -1376,9 +1569,9 @@ mod tests {
             .run(&ctx, "CreateQueue", &json!({"QueueName":"q"}), 1000)
             .unwrap()["QueueUrl"]
             .clone();
-        let send = json!({"QueueUrl":q,"MessageBody":"pinned"});
+        let send = json!({"QueueUrl":q,"MessageBody":"pinned","MessageGroupId":"tenant"});
         j.run(&ctx, "SendMessage", &send, 1000).unwrap();
-        let receive = json!({"QueueUrl":q});
+        let receive = json!({"QueueUrl":q,"MessageSystemAttributeNames":["All"]});
         let first = j.run(&ctx, "ReceiveMessage", &receive, 1010).unwrap()["Messages"][0].clone();
         j.flush().unwrap();
         j.compact().unwrap();
@@ -1392,6 +1585,7 @@ mod tests {
         );
         let retry = j.run(&ctx, "ReceiveMessage", &receive, 40000).unwrap()["Messages"][0].clone();
         assert_eq!(first["MessageId"], retry["MessageId"]);
+        assert_eq!(retry["Attributes"]["MessageGroupId"], "tenant");
         assert_ne!(first["ReceiptHandle"], retry["ReceiptHandle"]);
         for handle in [
             first["ReceiptHandle"].clone(),
@@ -1417,6 +1611,9 @@ mod tests {
     }
     #[test]
     fn fifo_dedup_and_redrive_progress_survive_compaction_and_restart() {
+        if isolate_reopen("fifo_dedup_and_redrive_progress_survive_compaction_and_restart") {
+            return;
+        }
         let path = std::env::temp_dir().join(format!("journal-fifo-redrive-{}", Uuid::new_v4()));
         let ctx = Context {
             base: "http://localhost".into(),

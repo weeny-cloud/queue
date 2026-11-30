@@ -52,6 +52,19 @@ impl Db {
     CREATE INDEX IF NOT EXISTS receipts ON messages(q,receipt) WHERE receipt IS NOT NULL;
     CREATE INDEX IF NOT EXISTS expirations ON messages(expires);
     CREATE INDEX IF NOT EXISTS extents ON messages(seg) WHERE seg IS NOT NULL;")?;
+        let has_group: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='fair_group')",
+            [],
+            |r| r.get(0),
+        )?;
+        if !has_group {
+            conn.execute("ALTER TABLE messages ADD COLUMN fair_group TEXT", [])?;
+        }
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS fair_messages ON messages(q) WHERE fair_group IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS messages_by_tenant ON messages(q,fair_group,ready,seq);
+            CREATE INDEX IF NOT EXISTS active_leases ON messages(q,ready) WHERE receipt IS NOT NULL;",
+        )?;
         let segments = if use_segments {
             Some(Segments::open(dir.join("segments"))?)
         } else {

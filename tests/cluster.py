@@ -176,6 +176,11 @@ class Fixture:
         self.sqs(new_leader, "DeleteMessage", ReceiptHandle=leased["ReceiptHandle"], **q)
         assert self.sqs(new_leader, "ReceiveMessage", **q)["Messages"] == []
 
+        tagged = self.sqs(new_leader, "CreateQueue", QueueName="tagged",
+                          tags={"owner": "test"})["QueueUrl"]
+        self.sqs(new_leader, "SendMessage", QueueUrl=tagged, MessageBody="grouped",
+                 MessageGroupId="tenant")
+
         # Drive enough log entries to compact and make the stopped follower
         # install a snapshot. Keep one visible job to verify full replay on restart.
         with ThreadPoolExecutor(max_workers=8) as pool:
@@ -206,6 +211,10 @@ class Fixture:
         leader = self.leader([1, 2, 3])
         bodies = {job["Body"] for job in self.sqs(leader, "ReceiveMessage", MaxNumberOfMessages=10, **q)["Messages"]}
         assert "after-snapshot" in bodies and bodies <= {"after-snapshot", "minority"}, bodies
+        assert self.sqs(leader, "ListQueueTags", QueueUrl=tagged)["Tags"] == {"owner": "test"}
+        grouped = self.sqs(leader, "ReceiveMessage", QueueUrl=tagged,
+                           MessageSystemAttributeNames=["MessageGroupId"])["Messages"][0]
+        assert grouped["Body"] == "grouped" and grouped["Attributes"]["MessageGroupId"] == "tenant"
         print(f"PASS three-node failover retained {len(confirmed)} confirmed sends, preserved deletes and active leases")
         print("PASS durable FIFO retries and replay across failover, snapshot catch-up and no-quorum rejection")
 

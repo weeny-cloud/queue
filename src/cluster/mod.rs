@@ -31,6 +31,8 @@ struct Request {
     args: Value,
     time: i64,
     nonce: u128,
+    #[serde(default)]
+    aws_parity: bool,
 }
 
 openraft::declare_raft_types!(
@@ -178,6 +180,7 @@ impl Cluster {
             args,
             time: now(),
             nonce: Uuid::new_v4().as_u128(),
+            aws_parity: true,
         }
     }
 
