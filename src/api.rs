@@ -176,14 +176,11 @@ pub(crate) fn prepare_message<'a>(
     a: &Value,
 ) -> Result<(PayloadRef<'a>, Option<String>, i64)> {
     if p.get("MessageSystemAttributes").is_some()
-        || (!is_fifo(a)
-            && ["MessageGroupId", "MessageDeduplicationId"]
-                .iter()
-                .any(|key| p.get(key).is_some()))
+        || (!is_fifo(a) && p.get("MessageDeduplicationId").is_some())
     {
         return Err(Error::bad(
             "UnsupportedOperation",
-            "Fair-queue group IDs and message system attributes are unsupported",
+            "Standard queue deduplication IDs and message system attributes are unsupported",
         ));
     }
     if is_fifo(a) && p.get("DelaySeconds").is_some() {
@@ -295,6 +292,85 @@ pub fn number(v: Option<&Value>, default: i64, min: i64, max: i64, name: &str) -
 pub fn text<'a>(p: &'a Value, k: &str) -> Result<&'a str> {
     p[k].as_str()
         .ok_or_else(|| Error::bad("MissingParameter", format!("Missing {k}")))
+}
+
+// Queue tags share the same durable metadata transaction as queue attributes.
+pub(crate) const TAG_METADATA: &str = "_tags";
+
+pub(crate) fn tags(attrs: &Value) -> serde_json::Map<String, Value> {
+    attrs[TAG_METADATA].as_object().cloned().unwrap_or_default()
+}
+
+pub(crate) fn put_tags(attrs: &mut Value, incoming: &Value) -> Result<()> {
+    let mut tags = tags(attrs);
+    let incoming = incoming
+        .as_object()
+        .ok_or_else(|| Error::invalid("Expected Tags object"))?;
+    for (key, value) in incoming {
+        let valid = |text: &str, max| {
+            text.chars().count() <= max
+                && text
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || c == ' ' || "_ .:/=+-@".contains(c))
+        };
+        if key.is_empty()
+            || key.to_ascii_lowercase().starts_with("aws:")
+            || !valid(key, 128)
+            || !value.as_str().is_some_and(|value| valid(value, 256))
+        {
+            return Err(Error::invalid("Invalid queue tag"));
+        }
+        tags.insert(key.clone(), value.clone());
+    }
+    if tags.len() > 50 {
+        return Err(Error::invalid("A queue can have at most 50 tags"));
+    }
+    set_tags(attrs, tags);
+    Ok(())
+}
+
+fn set_tags(attrs: &mut Value, tags: serde_json::Map<String, Value>) {
+    if tags.is_empty() {
+        attrs
+            .as_object_mut()
+            .expect("queue attributes")
+            .remove(TAG_METADATA);
+    } else {
+        attrs[TAG_METADATA] = Value::Object(tags);
+    }
+}
+
+pub(crate) fn remove_tags(attrs: &mut Value, keys: &Value) -> Result<()> {
+    let mut tags = tags(attrs);
+    let keys = keys
+        .as_array()
+        .filter(|keys| !keys.is_empty() && keys.len() <= 50)
+        .ok_or_else(|| Error::invalid("Expected 1 to 50 TagKeys"))?;
+    for key in keys {
+        tags.remove(
+            key.as_str()
+                .filter(|key| !key.is_empty() && key.chars().count() <= 128)
+                .ok_or_else(|| Error::invalid("Invalid tag key"))?,
+        );
+    }
+    set_tags(attrs, tags);
+    Ok(())
+}
+
+pub(crate) fn fair_group<'a>(p: &'a Value, attrs: &Value) -> Result<Option<&'a str>> {
+    if is_fifo(attrs) || p.get("MessageGroupId").is_none() {
+        Ok(None)
+    } else {
+        fifo_token(p, "MessageGroupId").map(Some)
+    }
+}
+
+pub(crate) fn add_group_attribute(request: &Value, response: &mut Value, group: Option<&str>) {
+    if let Some(group) = group
+        && wants_attribute(request, "MessageGroupId")
+    {
+        response["Attributes"]["MessageGroupId"] = json!(group);
+    }
 }
 
 #[cfg(test)]

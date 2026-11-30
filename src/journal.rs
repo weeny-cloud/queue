@@ -40,6 +40,8 @@ struct JobState {
     fifo: Option<fifo::Message>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     origin: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fair_group: Option<String>,
 }
 #[derive(Serialize, Deserialize)]
 struct AttemptLease {
@@ -85,6 +87,7 @@ struct Queue {
     attrs: std::sync::Arc<Value>,
     ready: BTreeSet<(i64, u64)>,
     fifo: Option<fifo::QueueState>,
+    grouped: usize,
 }
 #[derive(Default)]
 struct Index {
@@ -98,6 +101,58 @@ struct Index {
     live_bytes: u64,
 }
 impl Index {
+    fn receive_standard(&self, q: u64, max: usize, now: i64) -> Vec<u64> {
+        let queue = &self.queues[&q];
+        let ready = queue
+            .ready
+            .range(..=(now, u64::MAX))
+            .filter(|(_, seq)| self.jobs[seq].state.expires > now);
+        if queue.grouped == 0 {
+            return ready.take(max).map(|(_, seq)| *seq).collect();
+        }
+        let mut leases = HashMap::<&str, usize>::new();
+        let mut total = 0;
+        for (_, seq) in queue.ready.range((
+            std::ops::Bound::Excluded((now, u64::MAX)),
+            std::ops::Bound::Unbounded,
+        )) {
+            let state = &self.jobs[seq].state;
+            if state.receipt.is_some() && state.expires > now {
+                total += 1;
+                if let Some(group) = &state.fair_group {
+                    *leases.entry(group).or_default() += 1;
+                }
+            }
+        }
+        leases.retain(|_, count| *count >= 30 && *count > total / 10);
+        if leases.is_empty() {
+            return ready.take(max).map(|(_, seq)| *seq).collect();
+        }
+        let mut quiet = Vec::new();
+        let mut noisy = BTreeSet::new();
+        for &(time, seq) in ready {
+            let group = self.jobs[&seq].state.fair_group.as_deref();
+            if let Some(count) = group.and_then(|group| leases.get(group)) {
+                noisy.insert((*count, time, seq));
+                if noisy.len() > max {
+                    noisy.pop_last();
+                }
+            } else {
+                quiet.push(seq);
+                if quiet.len() == max {
+                    break;
+                }
+            }
+        }
+        quiet.extend(
+            noisy
+                .into_iter()
+                .map(|(_, _, seq)| seq)
+                .take(max - quiet.len()),
+        );
+        quiet
+    }
+
     fn allocate(&mut self) -> u64 {
         self.next += 1;
         self.next
@@ -107,6 +162,7 @@ impl Index {
         let s = &entry.state;
         let queue = self.queues.get_mut(&s.queue).expect("queue");
         queue.ready.remove(&(s.ready, seq));
+        queue.grouped -= usize::from(s.fair_group.is_some());
         if let Some(h) = &s.receipt {
             self.receipts.remove(h);
         }
@@ -121,6 +177,7 @@ impl Index {
         let s = &entry.state;
         let queue = self.queues.get_mut(&s.queue).expect("queue");
         queue.ready.insert((s.ready, seq));
+        queue.grouped += usize::from(s.fair_group.is_some());
         if let Some(fifo) = &mut queue.fifo {
             fifo.update(s, seq, &self.jobs, true);
         }
@@ -186,6 +243,7 @@ impl Index {
                             fifo: api::is_fifo(&attrs).then(fifo::QueueState::default),
                             attrs: attrs.into(),
                             ready: BTreeSet::new(),
+                            grouped: 0,
                         },
                     );
                 }
@@ -692,9 +750,6 @@ impl Journal {
             )
         };
         if op == "CreateQueue" {
-            if p.get("tags").is_some() {
-                return Err(Error::invalid("Queue tags unsupported"));
-            }
             let mut attrs = defaults();
             let common = fifo::queue_attrs(&mut attrs, &p["Attributes"], name, true)?;
             if name.ends_with(".fifo") && !api::is_fifo(&attrs) {
@@ -703,6 +758,9 @@ impl Journal {
                 ));
             }
             self.apply_attributes(ctx, &mut attrs, &common, name)?;
+            if let Some(tags) = p.get("tags") {
+                api::put_tags(&mut attrs, tags)?;
+            }
             if let Some(q) = self.index.names.get(name) {
                 if *self.index.queues[q].attrs != attrs {
                     return Err(Error::bad(
@@ -745,9 +803,21 @@ impl Journal {
                 self.record(record, &[])?;
                 Ok(json!({}))
             }
+            "ListQueueTags" => Ok(json!({"Tags":api::tags(&a)})),
+            "TagQueue" | "UntagQueue" => {
+                let mut attrs = (*a).clone();
+                if op == "TagQueue" {
+                    api::put_tags(&mut attrs, &p["Tags"])?;
+                } else {
+                    api::remove_tags(&mut attrs, &p["TagKeys"])?;
+                }
+                self.record(Record::Queue(q, name.to_owned(), attrs), &[])?;
+                Ok(json!({}))
+            }
             "GetQueueAttributes" => {
                 let names = p["AttributeNames"].as_array();
                 let mut attrs = (*a).clone();
+                attrs.as_object_mut().unwrap().remove(api::TAG_METADATA);
                 attrs["QueueArn"] = json!(ctx.arn(name));
                 if names.is_some_and(|names| {
                     names.iter().any(|name| {
@@ -831,6 +901,7 @@ impl Journal {
     }
     fn single(&mut self, q: u64, a: &Value, op: &str, p: &Value, now: i64) -> Result<Value> {
         if op == "SendMessage" {
+            let group = api::fair_group(p, a)?;
             let (payload, md5, delay) = api::prepare_message(p, a)?;
             let fifo = self.index.queues[&q].fifo.as_ref();
             let meta = fifo
@@ -871,6 +942,7 @@ impl Journal {
                     receipt: None,
                     fifo: meta,
                     origin: None,
+                    fair_group: group.map(str::to_owned),
                 };
                 let put = match dedup_key {
                     Some(key) => {
@@ -965,14 +1037,7 @@ impl Journal {
         let ids: Vec<_> = if let Some(fifo) = &self.index.queues[&q].fifo {
             fifo.receive(&self.index.jobs, max, now)
         } else {
-            self.index.queues[&q]
-                .ready
-                .iter()
-                .take_while(|(t, _)| *t <= now)
-                .filter(|(_, id)| self.index.jobs[id].state.expires > now)
-                .take(max)
-                .map(|(_, id)| *id)
-                .collect()
+            self.index.receive_standard(q, max, now)
         };
         let mut jobs = Vec::with_capacity(ids.len());
         let mut leased = Vec::new();
@@ -1065,6 +1130,7 @@ impl Journal {
         let s = &entry.state;
         let body = serde_json::from_slice(&self.read(entry.body)?).map_err(Error::internal)?;
         let mut response = api::delivery(p, body, &s.id, receipt, s.sent, count, first)?;
+        api::add_group_attribute(p, &mut response, s.fair_group.as_deref());
         if let Some(meta) = &s.fifo {
             fifo::add_attributes(p, &mut response, meta, seq);
         }

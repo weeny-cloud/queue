@@ -1,6 +1,7 @@
 use crate::{
     api::{
-        Context, attr, batch_entries, defaults, delivery, number, prepare_message, queue_name, text,
+        self, Context, attr, batch_entries, defaults, delivery, number, prepare_message,
+        queue_name, text,
     },
     db::queue,
     error::{Error, Result},
@@ -18,6 +19,7 @@ struct StoredMessage {
     segment: Option<i64>,
     offset: Option<u64>,
     length: Option<u32>,
+    fair_group: Option<String>,
 }
 
 impl Context {
@@ -57,13 +59,13 @@ impl Context {
             ));
         }
         if op == "CreateQueue" {
-            if p.get("tags").is_some() {
-                return Err(Error::invalid("Queue tags unsupported"));
-            }
             let mut attrs = defaults();
             self.apply_attrs(&mut attrs, &p["Attributes"], name, |n| {
                 queue(c, n).map(|_| ())
             })?;
+            if let Some(tags) = p.get("tags") {
+                api::put_tags(&mut attrs, tags)?;
+            }
             c.execute(
                 "INSERT OR IGNORE INTO queues(name,attrs) VALUES(?,?)",
                 params![name, attrs.to_string()],
@@ -108,7 +110,21 @@ impl Context {
                 )?;
                 Ok(json!({}))
             }
+            "ListQueueTags" => Ok(json!({"Tags":api::tags(&a)})),
+            "TagQueue" | "UntagQueue" => {
+                if op == "TagQueue" {
+                    api::put_tags(&mut a, &p["Tags"])?;
+                } else {
+                    api::remove_tags(&mut a, &p["TagKeys"])?;
+                }
+                c.execute(
+                    "UPDATE queues SET attrs=? WHERE id=?",
+                    params![a.to_string(), q],
+                )?;
+                Ok(json!({}))
+            }
             "GetQueueAttributes" => {
+                a.as_object_mut().unwrap().remove(api::TAG_METADATA);
                 a["QueueArn"] = json!(self.arn(name));
                 let names = p["AttributeNames"].as_array().cloned().unwrap_or_default();
                 if names
@@ -195,14 +211,35 @@ impl Context {
             .transpose()
             .map_err(Error::internal)?;
         let mut out = vec![];
-        let ids=c.prepare_cached("SELECT seq FROM messages WHERE q=?1 AND ready<=?2 AND expires>?2 ORDER BY ready,seq LIMIT ?3")?.query_map(params![q,now,limit],|r|r.get::<_,i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let grouped: bool = c
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM messages WHERE q=?1 AND fair_group IS NOT NULL)",
+            )?
+            .query_row([q], |r| r.get(0))?;
+        let mut stmt = c.prepare_cached(if grouped {
+            "WITH inflight AS MATERIALIZED (
+                SELECT fair_group,count(*) AS leases FROM messages
+                WHERE q=?1 AND ready>?2 AND expires>?2 AND receipt IS NOT NULL GROUP BY fair_group
+            ), noisy AS MATERIALIZED (
+                SELECT fair_group,leases FROM inflight WHERE fair_group IS NOT NULL
+                AND leases>=30 AND leases*10>(SELECT sum(leases) FROM inflight)
+            )
+            SELECT m.seq FROM messages m LEFT JOIN noisy n USING(fair_group)
+            WHERE m.q=?1 AND m.ready<=?2 AND m.expires>?2
+            ORDER BY coalesce(n.leases,0),m.ready,m.seq LIMIT ?3"
+        } else {
+            "SELECT seq FROM messages WHERE q=?1 AND ready<=?2 AND expires>?2 ORDER BY ready,seq LIMIT ?3"
+        })?;
+        let ids = stmt
+            .query_map(params![q, now, limit], |r| r.get::<_, i64>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut moved = false;
         for seq in ids {
-            let StoredMessage {id,sent,deliveries:n,first,body:blob,segment:seg,offset:pos,length:len} =
-                c.prepare_cached("SELECT id,sent,deliveries,first_received,payload,seg,pos,len FROM messages LEFT JOIN bodies USING(seq) WHERE messages.seq=?")?
+            let StoredMessage {id,sent,deliveries:n,first,body:blob,segment:seg,offset:pos,length:len,fair_group} =
+                c.prepare_cached("SELECT id,sent,deliveries,first_received,payload,seg,pos,len,fair_group FROM messages LEFT JOIN bodies USING(seq) WHERE messages.seq=?")?
                 .query_row([seq], |r| Ok(StoredMessage{
                     id:r.get(0)?,sent:r.get(1)?,deliveries:r.get(2)?,first:r.get(3)?,
-                    body:r.get(4)?,segment:r.get(5)?,offset:r.get(6)?,length:r.get(7)?,
+                    body:r.get(4)?,segment:r.get(5)?,offset:r.get(6)?,length:r.get(7)?,fair_group:r.get(8)?,
                 }))?;
             if let Some(pol) = &policy
                 && n >= number(pol.get("maxReceiveCount"), 1, 1, 1000, "maxReceiveCount")?
@@ -231,7 +268,8 @@ impl Context {
             let payload = serde_json::from_slice(&bytes).map_err(Error::internal)?;
             let receipt = Uuid::new_v4().to_string();
             c.prepare_cached("UPDATE messages SET receipt=?,ready=?,deliveries=deliveries+1,first_received=coalesce(first_received,?) WHERE seq=?")?.execute(params![receipt,now+vis*1000,now,seq])?;
-            let msg = delivery(p, payload, &id, &receipt, sent, n + 1, first.unwrap_or(now))?;
+            let mut msg = delivery(p, payload, &id, &receipt, sent, n + 1, first.unwrap_or(now))?;
+            api::add_group_attribute(p, &mut msg, fair_group.as_deref());
             out.push(msg)
         }
         let empty = out.is_empty();
@@ -267,6 +305,7 @@ fn single(
     now: i64,
 ) -> Result<Value> {
     if op == "SendMessage" {
+        let group = api::fair_group(p, a)?;
         let (payload, ad, delay) = prepare_message(p, a)?;
         let digest = &payload.digest;
         let data = serde_json::to_vec(&payload).map_err(Error::internal)?;
@@ -276,12 +315,14 @@ fn single(
         if let Some(s) = s {
             let (seg, pos, len) = s.append(&data)?;
             c.prepare_cached(
-                "INSERT INTO messages(id,q,sent,ready,expires,seg,pos,len) VALUES(?,?,?,?,?,?,?,?)",
+                "INSERT INTO messages(id,q,sent,ready,expires,seg,pos,len,fair_group) VALUES(?,?,?,?,?,?,?,?,?)",
             )?
-            .execute(params![id, q, now, ready, expires, seg, pos, len])?;
+            .execute(params![id, q, now, ready, expires, seg, pos, len, group])?;
         } else {
-            c.prepare_cached("INSERT INTO messages(id,q,sent,ready,expires) VALUES(?,?,?,?,?)")?
-                .execute(params![id, q, now, ready, expires])?;
+            c.prepare_cached(
+                "INSERT INTO messages(id,q,sent,ready,expires,fair_group) VALUES(?,?,?,?,?,?)",
+            )?
+            .execute(params![id, q, now, ready, expires, group])?;
             c.prepare_cached("INSERT INTO bodies(seq,payload) VALUES(?,?)")?
                 .execute(params![c.last_insert_rowid(), data])?;
         }

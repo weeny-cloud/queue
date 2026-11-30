@@ -83,6 +83,7 @@ The endpoint speaks the AWS JSON 1.0 SQS protocol. The checks exercise the AWS C
 | Operations | Local behaviour |
 | --- | --- |
 | CreateQueue, GetQueueUrl, ListQueues, DeleteQueue, PurgeQueue | Standard queue names, prefix filtering and pagination. Purges and name reuse take effect immediately. |
+| TagQueue, UntagQueue, ListQueueTags | Up to 50 tags per queue. Tags can also be supplied on CreateQueue. |
 | GetQueueAttributes, SetQueueAttributes | Visibility timeout, queue delay, receive wait, retention, maximum size, local dead-letter target, queue ARN and approximate message counts. |
 | SendMessage, SendMessageBatch | Delayed jobs, UTF-8 bodies, string, number and binary message attributes, MD5s, per-entry batch results. |
 | ReceiveMessage | Up to ten messages, short or long polling, visibility leases, selected attributes, receipt handles scoped to each delivery. |
@@ -90,7 +91,9 @@ The endpoint speaks the AWS JSON 1.0 SQS protocol. The checks exercise the AWS C
 | ChangeMessageVisibility, ChangeMessageVisibilityBatch | Extend a current lease or make the job immediately eligible again. |
 | RedrivePolicy | Move repeatedly received jobs to a local dead-letter queue on a subsequent receive. |
 
-This is an SQS subset. AWS IAM policies, AWS KMS, fair-queue scheduling, tags, cross-account access and streaming are outside its current scope. See [Amazon’s delivery semantics](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/standard-queues.html).
+Standard queues accept and return `MessageGroupId` as a tenant identifier. When a group holds at least 30 leases and more than 10% of in-flight messages, ready messages from quiet groups and ungrouped messages take priority. Among noisy groups, the one with fewer active leases is preferred. This implements concurrency-based fairness. AWS also accounts for consumer processing time. Upgrade all journal voters before accepting grouped Standard messages or queue tags.
+
+This is an SQS subset. AWS IAM policies, AWS KMS, cross-account access and streaming are outside its current scope. See [Amazon’s delivery semantics](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/standard-queues.html).
 
 ## Other open-source queues
 
