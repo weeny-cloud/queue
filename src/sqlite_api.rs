@@ -94,6 +94,10 @@ impl Context {
                 let retention = attr(&a, "MessageRetentionPeriod");
                 if retention != old_retention {
                     c.execute(
+                        "DELETE FROM messages WHERE q=?1 AND (expires<=?2 OR sent+?3<=?2)",
+                        params![q, now, retention * 1000],
+                    )?;
+                    c.execute(
                         "UPDATE messages SET expires=sent+? WHERE q=?",
                         params![retention * 1000, q],
                     )?;

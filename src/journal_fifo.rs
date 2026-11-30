@@ -49,6 +49,27 @@ impl Group {
 }
 
 impl QueueState {
+    pub fn prune_retry_state(&mut self, now: i64) -> u64 {
+        // Estimate the bytes a compacted journal would still have to keep.
+        // FIFO identifiers are printable ASCII and JSON can at most double their length.
+        let mut retained = 0;
+        self.dedup.retain(|(group, token), confirmation| {
+            if confirmation.expires <= now {
+                return false;
+            }
+            retained += 160 + 2 * (group.len() + token.len()) as u64;
+            true
+        });
+        self.attempts.retain(|token, attempt| {
+            if attempt.expires <= now {
+                return false;
+            }
+            retained += 112 + 2 * token.len() as u64 + 96 * attempt.jobs.len() as u64;
+            true
+        });
+        retained
+    }
+
     pub fn update(&mut self, state: &JobState, seq: u64, jobs: &HashMap<u64, Entry>, insert: bool) {
         let key = &state.fifo.as_ref().expect("FIFO message").group;
         let group = self.groups.entry(key.clone()).or_default();
