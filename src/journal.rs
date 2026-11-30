@@ -768,15 +768,12 @@ impl Journal {
     pub(crate) fn apply_request(
         &mut self,
         ctx: &Context,
-        op: &str,
-        args: &Value,
+        request: &crate::cluster::Request,
         now: i64,
-        nonce: u128,
-        aws_parity: bool,
     ) -> Result<Value> {
-        self.legacy_request = !aws_parity;
-        self.request_nonce = Some((nonce, 0));
-        let answer = if op == "_maintenance" {
+        self.legacy_request = !request.aws_parity;
+        self.request_nonce = Some((request.nonce, 0));
+        let answer = if request.op == "_maintenance" {
             self.maintain(now).map(|moved| {
                 if moved {
                     json!({"_notify":true})
@@ -785,7 +782,13 @@ impl Journal {
                 }
             })
         } else {
-            self.run(ctx, op, args, now)
+            self.run_with_batch_validation(
+                ctx,
+                &request.op,
+                &request.args,
+                now,
+                request.reject_empty_fifo_batch,
+            )
         };
         self.request_nonce = None;
         self.legacy_request = false;
@@ -801,6 +804,17 @@ impl Journal {
         Ok(())
     }
     pub fn run(&mut self, ctx: &Context, op: &str, p: &Value, now: i64) -> Result<Value> {
+        self.run_with_batch_validation(ctx, op, p, now, true)
+    }
+
+    fn run_with_batch_validation(
+        &mut self,
+        ctx: &Context,
+        op: &str,
+        p: &Value,
+        now: i64,
+        reject_empty_fifo_batch: bool,
+    ) -> Result<Value> {
         if op == "_maintenance" {
             return Ok(json!({}));
         }
@@ -955,9 +969,12 @@ impl Journal {
             "DeleteMessage" => timed!(DELETE, self.single(q, &a, op, p, now)),
             "ChangeMessageVisibility" => self.single(q, &a, op, p, now),
             "SendMessageBatch" | "DeleteMessageBatch" | "ChangeMessageVisibilityBatch" => {
-                api::run_batch(op, p, api::is_fifo(&a), |operation, entry| {
-                    self.single(q, &a, operation, entry, now)
-                })
+                api::run_batch(
+                    op,
+                    p,
+                    reject_empty_fifo_batch && api::is_fifo(&a),
+                    |operation, entry| self.single(q, &a, operation, entry, now),
+                )
             }
             _ => Err(Error::bad(
                 "UnsupportedOperation",

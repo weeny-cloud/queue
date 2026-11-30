@@ -185,12 +185,12 @@ fn batch_entries<'a>(op: &str, p: &'a Value) -> Result<&'a Vec<Value>> {
 pub(crate) fn run_batch(
     op: &str,
     request: &Value,
-    fifo: bool,
+    reject_empty_fifo_batch: bool,
     mut apply: impl FnMut(&str, &Value) -> Result<Value>,
 ) -> Result<Value> {
     let entries = batch_entries(op, request)?;
     let sending = op == "SendMessageBatch";
-    if fifo
+    if reject_empty_fifo_batch
         && sending
         && let Some(index) = entries.iter().position(empty_batch_body)
     {

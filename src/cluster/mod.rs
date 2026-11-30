@@ -26,13 +26,15 @@ type Entry = openraft::Entry<Types>;
 type WriteError = RaftError<u64, ClientWriteError<u64, Node>>;
 
 #[derive(Debug, Serialize, Deserialize)]
-struct Request {
-    op: String,
-    args: Value,
+pub(crate) struct Request {
+    pub(crate) op: String,
+    pub(crate) args: Value,
     time: i64,
-    nonce: u128,
+    pub(crate) nonce: u128,
     #[serde(default)]
-    aws_parity: bool,
+    pub(crate) aws_parity: bool,
+    #[serde(default)]
+    pub(crate) reject_empty_fifo_batch: bool,
 }
 
 openraft::declare_raft_types!(
@@ -181,6 +183,7 @@ impl Cluster {
             time: now(),
             nonce: Uuid::new_v4().as_u128(),
             aws_parity: true,
+            reject_empty_fifo_batch: op == "SendMessageBatch",
         }
     }
 
