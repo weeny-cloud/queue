@@ -453,11 +453,15 @@ async fn handle(State(state): State<Server>, uri: Uri, h: HeaderMap, body: Bytes
         }
     }
     .await;
-    let (status, data) = match result {
-        Ok(v) => (StatusCode::OK, v),
-        Err(e) => (StatusCode::from_u16(e.status).unwrap(), e.body()),
+    let (status, data, query_error) = match result {
+        Ok(v) => (StatusCode::OK, v, None),
+        Err(e) => (
+            StatusCode::from_u16(e.status).unwrap(),
+            e.body(),
+            e.query_error(),
+        ),
     };
-    (
+    let mut response = (
         status,
         [
             ("content-type", "application/x-amz-json-1.0"),
@@ -468,7 +472,14 @@ async fn handle(State(state): State<Server>, uri: Uri, h: HeaderMap, body: Bytes
             serde_json::to_vec(&data).expect("serialize JSON value")
         ),
     )
-        .into_response()
+        .into_response();
+    if let Some(query_error) = query_error {
+        response.headers_mut().insert(
+            "x-amzn-query-error",
+            query_error.parse().expect("valid static AWS Query error"),
+        );
+    }
+    response
 }
 
 #[tokio::main]

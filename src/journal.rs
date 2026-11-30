@@ -955,17 +955,9 @@ impl Journal {
             "DeleteMessage" => timed!(DELETE, self.single(q, &a, op, p, now)),
             "ChangeMessageVisibility" => self.single(q, &a, op, p, now),
             "SendMessageBatch" | "DeleteMessageBatch" | "ChangeMessageVisibilityBatch" => {
-                let entries = api::batch_entries(op, p)?;
-                let mut ok = Vec::new();
-                let mut failed = Vec::new();
-                for e in entries {
-                    match self.single(q,&a,op.trim_end_matches("Batch"),e,now){
-                        Ok(mut v)=>{v["Id"]=e["Id"].clone();ok.push(v);}
-                        Err(err) if err.status==400=>failed.push(json!({"Id":e["Id"],"Code":err.code,"Message":err.message,"SenderFault":true})),
-                        Err(err)=>return Err(err)
-                    }
-                }
-                Ok(json!({"Successful":ok,"Failed":failed}))
+                api::run_batch(op, p, api::is_fifo(&a), |operation, entry| {
+                    self.single(q, &a, operation, entry, now)
+                })
             }
             _ => Err(Error::bad(
                 "UnsupportedOperation",
