@@ -71,7 +71,7 @@ impl Context {
                 params![name, attrs.to_string()],
             )?;
             let (_, saved) = queue(c, name)?;
-            if saved != attrs {
+            if !api::same_queue_attributes(&saved, &attrs, p.get("tags").is_some()) {
                 return Err(Error::bad(
                     "QueueAlreadyExists",
                     "Queue exists with different attributes",
@@ -110,7 +110,7 @@ impl Context {
                 )?;
                 Ok(json!({}))
             }
-            "ListQueueTags" => Ok(json!({"Tags":api::tags(&a)})),
+            "ListQueueTags" => Ok(api::tags_response(&a)),
             "TagQueue" | "UntagQueue" => {
                 if op == "TagQueue" {
                     api::put_tags(&mut a, &p["Tags"])?;
@@ -211,28 +211,7 @@ impl Context {
             .transpose()
             .map_err(Error::internal)?;
         let mut out = vec![];
-        let grouped: bool = c
-            .prepare_cached(
-                "SELECT EXISTS(SELECT 1 FROM messages WHERE q=?1 AND fair_group IS NOT NULL)",
-            )?
-            .query_row([q], |r| r.get(0))?;
-        let mut stmt = c.prepare_cached(if grouped {
-            "WITH inflight AS MATERIALIZED (
-                SELECT fair_group,count(*) AS leases FROM messages
-                WHERE q=?1 AND ready>?2 AND expires>?2 AND receipt IS NOT NULL GROUP BY fair_group
-            ), noisy AS MATERIALIZED (
-                SELECT fair_group,leases FROM inflight WHERE fair_group IS NOT NULL
-                AND leases>=30 AND leases*10>(SELECT sum(leases) FROM inflight)
-            )
-            SELECT m.seq FROM messages m LEFT JOIN noisy n USING(fair_group)
-            WHERE m.q=?1 AND m.ready<=?2 AND m.expires>?2
-            ORDER BY coalesce(n.leases,0),m.ready,m.seq LIMIT ?3"
-        } else {
-            "SELECT seq FROM messages WHERE q=?1 AND ready<=?2 AND expires>?2 ORDER BY ready,seq LIMIT ?3"
-        })?;
-        let ids = stmt
-            .query_map(params![q, now, limit], |r| r.get::<_, i64>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let ids = ready_messages(c, q, now, limit)?;
         let mut moved = false;
         for seq in ids {
             let StoredMessage {id,sent,deliveries:n,first,body:blob,segment:seg,offset:pos,length:len,fair_group} =
@@ -295,6 +274,76 @@ impl Context {
         Ok(response)
     }
 }
+fn ready_messages(c: &Connection, queue: i64, now: i64, limit: i64) -> Result<Vec<i64>> {
+    let grouped: bool = c
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM messages WHERE q=?1 AND fair_group IS NOT NULL)",
+        )?
+        .query_row([queue], |r| r.get(0))?;
+    let noisy = if grouped {
+        c.prepare_cached(
+            "WITH inflight AS MATERIALIZED (
+            SELECT fair_group,count(*) AS leases FROM messages INDEXED BY active_leases
+            WHERE q=?1 AND ready>?2 AND expires>?2 AND receipt IS NOT NULL GROUP BY fair_group
+        )
+        SELECT fair_group,leases FROM inflight WHERE fair_group IS NOT NULL
+            AND leases>=30 AND leases*10>(SELECT sum(leases) FROM inflight)",
+        )?
+        .query_map(params![queue, now], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+        })?
+        .collect::<rusqlite::Result<std::collections::HashMap<_, _>>>()?
+    } else {
+        std::collections::HashMap::new()
+    };
+    if noisy.is_empty() {
+        return Ok(c
+            .prepare_cached(
+                "SELECT seq FROM messages
+            WHERE q=?1 AND ready<=?2 AND expires>?2 ORDER BY ready,seq LIMIT ?3",
+            )?
+            .query_map(params![queue, now, limit], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?);
+    }
+
+    // Seek once per tenant rather than sorting the whole backlog. Take at
+    // most a receive batch from each partition, then merge those small heads.
+    let mut tenant_keys = c.prepare_cached(
+        "WITH RECURSIVE tenants(name) AS (
+        SELECT min(fair_group) FROM messages WHERE q=?1 AND fair_group IS NOT NULL
+        UNION ALL
+        SELECT (SELECT min(fair_group) FROM messages WHERE q=?1 AND fair_group>tenants.name)
+        FROM tenants WHERE name IS NOT NULL
+    ) SELECT name FROM tenants WHERE name IS NOT NULL",
+    )?;
+    let groups = tenant_keys.query_map([queue], |r| r.get::<_, String>(0))?;
+    let mut stmt = c.prepare_cached(
+        "SELECT ready,seq FROM messages
+        WHERE q=?1 AND fair_group IS ?2 AND ready<=?3 AND expires>?3 ORDER BY ready,seq LIMIT ?4",
+    )?;
+    let mut heads = std::collections::BinaryHeap::with_capacity(limit as usize + 1);
+    for group in std::iter::once(Ok(None)).chain(groups.map(|r| r.map(Some))) {
+        let group = group?;
+        let weight = group
+            .as_ref()
+            .and_then(|name| noisy.get(name))
+            .copied()
+            .unwrap_or(0);
+        let mut rows = stmt.query(params![queue, group, now, limit])?;
+        while let Some(row) = rows.next()? {
+            heads.push((weight, row.get::<_, i64>(0)?, row.get::<_, i64>(1)?));
+            if heads.len() > limit as usize {
+                heads.pop();
+            }
+        }
+    }
+    Ok(heads
+        .into_sorted_vec()
+        .into_iter()
+        .map(|(_, _, seq)| seq)
+        .collect())
+}
+
 fn single(
     c: &Connection,
     s: &mut Option<Segments>,

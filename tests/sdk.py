@@ -28,6 +28,7 @@ def check_tags_and_fair_queue():
     queue_name = name + "-fair"
     q = client.create_queue(QueueName=queue_name, tags={"stage": "test", "remove": "me"})["QueueUrl"]
     qs.append(q)
+    assert client.create_queue(QueueName=queue_name)["QueueUrl"] == q
     assert client.create_queue(QueueName=queue_name, tags={"stage": "test", "remove": "me"})["QueueUrl"] == q
     try:
         client.create_queue(QueueName=queue_name, tags={"stage": "different"})
@@ -38,6 +39,16 @@ def check_tags_and_fair_queue():
     client.tag_queue(QueueUrl=q, Tags={"stage": "updated", "owner": "parity"})
     client.untag_queue(QueueUrl=q, TagKeys=["remove"])
     assert client.list_queue_tags(QueueUrl=q)["Tags"] == {"stage": "updated", "owner": "parity"}
+    client.tag_queue(QueueUrl=q, Tags={"space": "two\twords", "empty": ""})
+    assert client.list_queue_tags(QueueUrl=q)["Tags"]["space"] == "two\twords"
+    try:
+        client.tag_queue(QueueUrl=q, Tags={"stage": "aws:reserved"})
+    except ClientError:
+        pass
+    else:
+        raise AssertionError("reserved tag value was accepted")
+    client.untag_queue(QueueUrl=q, TagKeys=["space", "empty", "stage", "owner"])
+    assert "Tags" not in client.list_queue_tags(QueueUrl=q)
     assert "_tags" not in client.get_queue_attributes(QueueUrl=q, AttributeNames=["All"])["Attributes"]
 
     for offset in (0, 10, 20):

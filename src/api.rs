@@ -297,8 +297,27 @@ pub fn text<'a>(p: &'a Value, k: &str) -> Result<&'a str> {
 // Queue tags share the same durable metadata transaction as queue attributes.
 pub(crate) const TAG_METADATA: &str = "_tags";
 
-pub(crate) fn tags(attrs: &Value) -> serde_json::Map<String, Value> {
+fn tags(attrs: &Value) -> serde_json::Map<String, Value> {
     attrs[TAG_METADATA].as_object().cloned().unwrap_or_default()
+}
+
+pub(crate) fn tags_response(attrs: &Value) -> Value {
+    match attrs.get(TAG_METADATA) {
+        Some(tags) => json!({"Tags":tags}),
+        None => json!({}),
+    }
+}
+
+pub(crate) fn same_queue_attributes(saved: &Value, requested: &Value, tags_supplied: bool) -> bool {
+    if tags_supplied {
+        return saved == requested;
+    }
+    saved.as_object().is_some_and(|saved| {
+        let fields = saved.iter().filter(|(key, _)| *key != TAG_METADATA);
+        requested
+            .as_object()
+            .is_some_and(|request| request.iter().eq(fields))
+    })
 }
 
 pub(crate) fn put_tags(attrs: &mut Value, incoming: &Value) -> Result<()> {
@@ -311,12 +330,14 @@ pub(crate) fn put_tags(attrs: &mut Value, incoming: &Value) -> Result<()> {
             text.chars().count() <= max
                 && text
                     .chars()
-                    .all(|c| c.is_alphanumeric() || c == ' ' || "_ .:/=+-@".contains(c))
+                    .all(|c| c.is_alphanumeric() || c.is_whitespace() || "_ .:/=+-@".contains(c))
         };
         if key.is_empty()
             || key.to_ascii_lowercase().starts_with("aws:")
             || !valid(key, 128)
-            || !value.as_str().is_some_and(|value| valid(value, 256))
+            || !value.as_str().is_some_and(|value| {
+                valid(value, 256) && !value.to_ascii_lowercase().starts_with("aws:")
+            })
         {
             return Err(Error::invalid("Invalid queue tag"));
         }

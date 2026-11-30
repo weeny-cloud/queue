@@ -91,7 +91,7 @@ The endpoint speaks the AWS JSON 1.0 SQS protocol. The checks exercise the AWS C
 | ChangeMessageVisibility, ChangeMessageVisibilityBatch | Extend a current lease or make the job immediately eligible again. |
 | RedrivePolicy | Move repeatedly received jobs to a local dead-letter queue on a subsequent receive. |
 
-Standard queues accept and return `MessageGroupId` as a tenant identifier. When a group holds at least 30 leases and more than 10% of in-flight messages, ready messages from quiet groups and ungrouped messages take priority. Among noisy groups, the one with fewer active leases is preferred. This implements concurrency-based fairness. AWS also accounts for consumer processing time. Upgrade all journal voters before accepting grouped Standard messages or queue tags.
+Standard queues accept and return `MessageGroupId` as a tenant identifier. When a group holds at least 30 leases and more than 10% of in-flight messages, ready messages from quiet groups and ungrouped messages take priority. Among noisy groups, the one with fewer active leases is preferred. This implements concurrency-based fairness. AWS also accounts for consumer processing time. Upgrade all journal voters before accepting grouped Standard messages or queue tags. A journal containing grouped Standard messages requires a binary that understands those records. Restore a pre-upgrade backup to run an older journal binary.
 
 This is an SQS subset. AWS IAM policies, AWS KMS, cross-account access and streaming are outside its current scope. See [Amazon’s delivery semantics](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/standard-queues.html).
 
