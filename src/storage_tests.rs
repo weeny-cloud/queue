@@ -90,6 +90,47 @@ fn retention_change_and_batch_size_are_enforced() {
         "BatchRequestTooLong"
     );
 }
+#[test]
+fn increasing_retention_after_restart_preserves_only_live_messages() {
+    let dir = Fixture::new();
+    let mut db = Db::open(&dir.0, false).unwrap();
+    let url = call(
+        &mut db,
+        "CreateQueue",
+        json!({
+            "QueueName":"test","Attributes":{"MessageRetentionPeriod":"60"}
+        }),
+        0,
+    )["QueueUrl"]
+        .clone();
+    for (body, sent) in [("expired", 0), ("live", 30_000)] {
+        call(
+            &mut db,
+            "SendMessage",
+            json!({"QueueUrl":url,"MessageBody":body}),
+            sent,
+        );
+    }
+    drop(db);
+
+    let mut db = Db::open(&dir.0, false).unwrap();
+    call(
+        &mut db,
+        "SetQueueAttributes",
+        json!({"QueueUrl":url,"Attributes":{"MessageRetentionPeriod":"600"}}),
+        69_000,
+    );
+    let reply = call(
+        &mut db,
+        "ReceiveMessage",
+        json!({"QueueUrl":url,"MaxNumberOfMessages":10}),
+        91_000,
+    );
+    let messages = reply["Messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0]["Body"], "live");
+}
+
 fn seed_segments(path: &Path) {
     let mut db = Db::open(path, true).unwrap();
     let url = call(&mut db, "CreateQueue", json!({"QueueName":"jobs"}), 1000)["QueueUrl"].clone();

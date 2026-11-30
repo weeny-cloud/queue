@@ -42,8 +42,18 @@ struct JobState {
     origin: Option<u64>,
 }
 #[derive(Serialize, Deserialize)]
+struct AttemptLease {
+    seq: u64,
+    ready: i64,
+    count: i64,
+    first: i64,
+    receipt: String,
+}
+
+#[derive(Serialize, Deserialize)]
 enum Record {
     Queue(u64, String, Value),
+    Retention(u64, String, Value, i64),
     Drop(u64),
     Purge(u64),
     Put(u64, JobState),
@@ -55,6 +65,7 @@ enum Record {
     Dedup(u64, (String, String), fifo::Confirmation),
     FifoPut(u64, JobState, (String, String), fifo::Confirmation),
     Attempt(u64, String, fifo::Attempt),
+    ReceiveAttempt(u64, String, i64, Vec<AttemptLease>),
     Relocate(u64, u64, JobState),
     MoveTask(u64, redrive::Task),
     Replay(u64, redrive::Task, u64, u64, JobState),
@@ -122,6 +133,21 @@ impl Index {
     }
     fn apply(&mut self, event: Record, body: Location) {
         match event {
+            Record::Retention(q, name, attrs, time) => {
+                let retention_ms = 1000 * attr(&attrs, "MessageRetentionPeriod");
+                let expired: Vec<_> = self.queues[&q]
+                    .ready
+                    .iter()
+                    .filter_map(|&(_, seq)| {
+                        let job = &self.jobs[&seq].state;
+                        (job.expires <= time || job.sent + retention_ms <= time).then_some(seq)
+                    })
+                    .collect();
+                for seq in expired {
+                    self.remove(seq);
+                }
+                self.apply(Record::Queue(q, name, attrs), body);
+            }
             Record::Queue(id, name, attrs) => {
                 self.next = self.next.max(id);
                 if let Some(q) = self.queues.get_mut(&id) {
@@ -233,6 +259,26 @@ impl Index {
                     .unwrap()
                     .attempts
                     .insert(token, value);
+            }
+            Record::ReceiveAttempt(q, token, expires, leases) => {
+                let mut jobs = Vec::with_capacity(leases.len());
+                for lease in leases {
+                    jobs.push((lease.seq, lease.receipt.clone(), lease.ready));
+                    self.apply(
+                        Record::Lease(
+                            lease.seq,
+                            lease.ready,
+                            lease.count,
+                            lease.first,
+                            lease.receipt,
+                        ),
+                        body,
+                    );
+                }
+                self.apply(
+                    Record::Attempt(q, token, fifo::Attempt { expires, jobs }),
+                    body,
+                );
             }
             Record::Lease(seq, ready, count, first, receipt) => {
                 if self.jobs[&seq].state.fifo.is_some() {
@@ -458,19 +504,21 @@ impl Journal {
     }
     pub fn maintain(&mut self, now: i64) -> Result<bool> {
         self.expire(now)?;
-        for q in self.index.queues.values_mut() {
-            if let Some(fifo) = q.fifo.as_mut() {
-                fifo.dedup.retain(|_, a| a.expires > now);
-                fifo.attempts.retain(|_, a| a.expires > now);
-            }
-        }
+        let live_retry_bytes: u64 = self
+            .index
+            .queues
+            .values_mut()
+            .filter_map(|queue| queue.fifo.as_mut())
+            .map(|fifo| fifo.prune_retry_state(now))
+            .sum();
         let moved = self.advance_moves(now)?;
         self.flush()?;
         if self.end > COMPACT_AT
             && self.end
                 > 4 * (self.index.live_bytes
                     + self.index.jobs.len() as u64 * 192
-                    + self.index.queues.len() as u64 * 256)
+                    + self.index.queues.len() as u64 * 256
+                    + live_retry_bytes)
         {
             timed!(COMPACT, self.compact())?;
         }
@@ -687,35 +735,51 @@ impl Journal {
                 let mut attrs = (*a).clone();
                 let common = fifo::queue_attrs(&mut attrs, &p["Attributes"], name, false)?;
                 self.apply_attributes(ctx, &mut attrs, &common, name)?;
-                self.record(Record::Queue(q, name.into(), attrs), &[])?;
+                let record = if attr(&attrs, "MessageRetentionPeriod")
+                    != attr(&a, "MessageRetentionPeriod")
+                {
+                    Record::Retention(q, name.into(), attrs, now)
+                } else {
+                    Record::Queue(q, name.into(), attrs)
+                };
+                self.record(record, &[])?;
                 Ok(json!({}))
             }
             "GetQueueAttributes" => {
                 let names = p["AttributeNames"].as_array();
                 let mut attrs = (*a).clone();
                 attrs["QueueArn"] = json!(ctx.arn(name));
-                let mut ready = 0;
-                let mut leased = 0;
-                let mut delayed = 0;
-                for (_, seq) in &self.index.queues[&q].ready {
-                    let s = &self.index.jobs[seq].state;
-                    if s.expires <= now {
-                        continue;
+                if names.is_some_and(|names| {
+                    names.iter().any(|name| {
+                        name == "All"
+                            || name
+                                .as_str()
+                                .is_some_and(|key| key.starts_with("Approximate"))
+                    })
+                }) {
+                    let mut ready = 0;
+                    let mut leased = 0;
+                    let mut delayed = 0;
+                    for (_, seq) in &self.index.queues[&q].ready {
+                        let s = &self.index.jobs[seq].state;
+                        if s.expires <= now {
+                            continue;
+                        }
+                        if s.ready <= now {
+                            ready += 1;
+                        } else if s.receipt.is_some() {
+                            leased += 1;
+                        } else {
+                            delayed += 1;
+                        }
                     }
-                    if s.ready <= now {
-                        ready += 1;
-                    } else if s.receipt.is_some() {
-                        leased += 1;
-                    } else {
-                        delayed += 1;
+                    for (k, n) in [
+                        ("ApproximateNumberOfMessages", ready),
+                        ("ApproximateNumberOfMessagesNotVisible", leased),
+                        ("ApproximateNumberOfMessagesDelayed", delayed),
+                    ] {
+                        attrs[k] = json!(n.to_string());
                     }
-                }
-                for (k, n) in [
-                    ("ApproximateNumberOfMessages", ready),
-                    ("ApproximateNumberOfMessagesNotVisible", leased),
-                    ("ApproximateNumberOfMessagesDelayed", delayed),
-                ] {
-                    attrs[k] = json!(n.to_string());
                 }
                 attrs
                     .as_object_mut()
@@ -954,23 +1018,23 @@ impl Journal {
             let ready = now + 1000 * vis;
             jobs.push(self.deliver(p, id, &h, count, first)?);
             if attempt.is_some() {
-                leased.push((id, h.clone(), ready));
+                leased.push(AttemptLease {
+                    seq: id,
+                    ready,
+                    count,
+                    first,
+                    receipt: h,
+                });
+            } else {
+                self.record(Record::Lease(id, ready, count, first, h), &[])?;
             }
-            self.record(Record::Lease(id, ready, count, first, h), &[])?;
         }
         let empty = jobs.is_empty();
         if let Some(token) = attempt
             && !empty
         {
             self.record(
-                Record::Attempt(
-                    q,
-                    token.to_owned(),
-                    fifo::Attempt {
-                        expires: now + fifo::DEDUP_WINDOW,
-                        jobs: leased,
-                    },
-                ),
+                Record::ReceiveAttempt(q, token.to_owned(), now + fifo::DEDUP_WINDOW, leased),
                 &[],
             )?;
         }
@@ -1012,7 +1076,7 @@ impl Journal {
         q: u64,
         p: &Value,
         token: &str,
-        mut attempt: fifo::Attempt,
+        attempt: fifo::Attempt,
         vis: i64,
         now: i64,
     ) -> Result<Value> {
@@ -1029,14 +1093,23 @@ impl Journal {
                 "The receive attempt's messages are no longer unchanged and in flight",
             ));
         }
-        let mut messages = Vec::new();
-        for (seq, receipt, ready) in &mut attempt.jobs {
-            let job = &self.index.jobs[seq].state;
-            messages.push(self.deliver(p, *seq, receipt, job.count, job.first)?);
-            *ready = now + 1000 * vis;
-            self.record(Record::Visibility(*seq, *ready), &[])?;
+        let mut messages = Vec::with_capacity(attempt.jobs.len());
+        let mut leases = Vec::with_capacity(attempt.jobs.len());
+        for (seq, receipt, _) in attempt.jobs {
+            let job = &self.index.jobs[&seq].state;
+            messages.push(self.deliver(p, seq, &receipt, job.count, job.first)?);
+            leases.push(AttemptLease {
+                seq,
+                ready: now + 1000 * vis,
+                count: job.count,
+                first: job.first,
+                receipt,
+            });
         }
-        self.record(Record::Attempt(q, token.to_owned(), attempt), &[])?;
+        self.record(
+            Record::ReceiveAttempt(q, token.to_owned(), attempt.expires, leases),
+            &[],
+        )?;
         Ok(json!({"Messages":messages}))
     }
 }
@@ -1050,6 +1123,182 @@ fn interrupt_compaction(point: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn increasing_retention_after_restart_preserves_only_live_messages() {
+        let path = std::env::temp_dir().join(format!("queue-retention-{}", Uuid::new_v4()));
+        let ctx = Context {
+            base: "http://localhost".into(),
+            region: "us-east-1".into(),
+        };
+        let mut journal = Journal::open(&path).unwrap();
+        let url = journal
+            .run(
+                &ctx,
+                "CreateQueue",
+                &json!({
+                    "QueueName":"test","Attributes":{"MessageRetentionPeriod":"60"}
+                }),
+                0,
+            )
+            .unwrap()["QueueUrl"]
+            .clone();
+        for (body, sent) in [("expired", 0), ("live", 30_000)] {
+            journal
+                .run(
+                    &ctx,
+                    "SendMessage",
+                    &json!({"QueueUrl":url,"MessageBody":body}),
+                    sent,
+                )
+                .unwrap();
+        }
+        journal.flush().unwrap();
+        drop(journal);
+
+        let mut journal = Journal::open(&path).unwrap();
+        journal
+            .run(
+                &ctx,
+                "SetQueueAttributes",
+                &json!({"QueueUrl":url,"Attributes":{"MessageRetentionPeriod":"600"}}),
+                69_000,
+            )
+            .unwrap();
+        journal.flush().unwrap();
+        drop(journal);
+        let mut journal = Journal::open(&path).unwrap();
+        let reply = journal
+            .run(
+                &ctx,
+                "ReceiveMessage",
+                &json!({"QueueUrl":url,"MaxNumberOfMessages":10}),
+                91_000,
+            )
+            .unwrap();
+        let messages = reply["Messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0]["Body"], "live");
+        drop(journal);
+        fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn fifo_attempt_and_leases_recover_as_one_frame() {
+        let path = std::env::temp_dir().join(format!("queue-attempt-{}", Uuid::new_v4()));
+        let ctx = Context {
+            base: "http://localhost".into(),
+            region: "us-east-1".into(),
+        };
+        let mut journal = Journal::open(&path).unwrap();
+        let url = journal
+            .run(
+                &ctx,
+                "CreateQueue",
+                &json!({
+                    "QueueName":"test.fifo","Attributes":{"FifoQueue":"true"}
+                }),
+                0,
+            )
+            .unwrap()["QueueUrl"]
+            .clone();
+        for body in ["first", "second"] {
+            journal.run(&ctx, "SendMessage", &json!({
+                "QueueUrl":url,"MessageBody":body,"MessageGroupId":"group","MessageDeduplicationId":body
+            }), 0).unwrap();
+        }
+        journal.flush().unwrap();
+        let receive =
+            json!({"QueueUrl":url,"ReceiveRequestAttemptId":"same","MaxNumberOfMessages":2});
+        journal.run(&ctx, "ReceiveMessage", &receive, 100).unwrap();
+        journal
+            .file
+            .write_all(&journal.pending[..journal.pending.len() - 1])
+            .unwrap();
+        drop(journal);
+
+        let mut journal = Journal::open(&path).unwrap();
+        let initial = journal.run(&ctx, "ReceiveMessage", &receive, 200).unwrap();
+        assert_eq!(initial["Messages"][0]["Body"], "first");
+        assert_eq!(initial["Messages"][1]["Body"], "second");
+        journal.flush().unwrap();
+        assert_eq!(
+            journal.run(&ctx, "ReceiveMessage", &receive, 300).unwrap(),
+            initial
+        );
+        journal
+            .file
+            .write_all(&journal.pending[..journal.pending.len() - 1])
+            .unwrap();
+        drop(journal);
+
+        let mut journal = Journal::open(&path).unwrap();
+        assert_eq!(
+            journal.run(&ctx, "ReceiveMessage", &receive, 400).unwrap(),
+            initial
+        );
+        journal.flush().unwrap();
+        drop(journal);
+        let mut journal = Journal::open(&path).unwrap();
+        assert_eq!(
+            journal.run(&ctx, "ReceiveMessage", &receive, 500).unwrap(),
+            initial
+        );
+        drop(journal);
+        fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn maintenance_keeps_live_retry_metadata_without_rewriting() {
+        use std::os::unix::fs::MetadataExt;
+
+        let path = std::env::temp_dir().join(format!("queue-retry-compaction-{}", Uuid::new_v4()));
+        let ctx = Context {
+            base: "http://localhost".into(),
+            region: "us-east-1".into(),
+        };
+        let mut journal = Journal::open(&path).unwrap();
+        journal
+            .run(
+                &ctx,
+                "CreateQueue",
+                &json!({
+                    "QueueName":"test.fifo","Attributes":{"FifoQueue":"true"}
+                }),
+                0,
+            )
+            .unwrap();
+        let queue = journal.index.names["test.fifo"];
+        let mut seq = 1;
+        let group = "g".repeat(128);
+        while journal.pending.len() as u64 <= COMPACT_AT {
+            journal
+                .record(
+                    Record::Dedup(
+                        queue,
+                        (group.clone(), seq.to_string()),
+                        fifo::Confirmation {
+                            expires: fifo::DEDUP_WINDOW,
+                            seq,
+                            id: Uuid::new_v4().to_string(),
+                        },
+                    ),
+                    &[],
+                )
+                .unwrap();
+            seq += 1;
+        }
+        journal.flush().unwrap();
+        let before = journal.file.metadata().unwrap().ino();
+        for time in [1, 2, 3] {
+            journal.maintain(time).unwrap();
+            assert_eq!(journal.file.metadata().unwrap().ino(), before);
+        }
+        journal.maintain(fifo::DEDUP_WINDOW).unwrap();
+        assert!(journal.end < COMPACT_AT);
+        drop(journal);
+        fs::remove_dir_all(path).unwrap();
+    }
 
     #[test]
     fn compact_interruption_preserves_active_leases() {
