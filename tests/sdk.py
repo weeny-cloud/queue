@@ -22,6 +22,60 @@ def recv(q, **kw):
     return client.receive_message(QueueUrl=q, **kw).get("Messages",[])
 def send(q,body,**kw):
     return client.send_message(QueueUrl=q,MessageBody=body,**kw)
+def check_batch_request_errors():
+    from botocore.exceptions import ClientError
+
+    q = new(name + "-batch-validation")
+    cases = [
+        ([], "EmptyBatchRequest"),
+        ([{"Id": str(i), "MessageBody": "stray"} for i in range(11)], "TooManyEntriesInBatchRequest"),
+        ([{"Id": "bad.id", "MessageBody": "stray"}], "InvalidBatchEntryId"),
+        ([{"Id": "dup", "MessageBody": body} for body in ("a", "b")], "BatchEntryIdsNotDistinct"),
+        ([{"Id": "huge", "MessageBody": "x" * 1_048_577}], "BatchRequestTooLong"),
+    ]
+    for entries, expected in cases:
+        try:
+            client.send_message_batch(QueueUrl=q, Entries=entries)
+        except ClientError as exc:
+            assert exc.response["ResponseMetadata"]["HTTPStatusCode"] == 400
+            assert exc.response["Error"]["Code"] == "AWS.SimpleQueueService." + expected, exc
+            assert exc.response["ResponseMetadata"]["HTTPHeaders"]["x-amzn-query-error"] == (
+                "AWS.SimpleQueueService." + expected + ";Sender"
+            )
+        else:
+            raise AssertionError(f"malformed batch succeeded: {expected}")
+    assert recv(q, MaxNumberOfMessages=10) == []
+    mixed = client.send_message_batch(QueueUrl=q, Entries=[
+        {"Id": "kept", "MessageBody": "good"},
+        {"Id": "empty", "MessageBody": ""},
+        {"Id": "control", "MessageBody": "bad\x01"},
+    ])
+    assert [entry["Id"] for entry in mixed["Successful"]] == ["kept"]
+    assert mixed["Failed"][:1] == [{
+        "Id": "empty", "Code": "EmptyValue", "SenderFault": True,
+        "Message": "No Value Found for SendMessageBatchRequestEntry.2.MessageBody.",
+    }]
+    assert [(entry["Id"], entry["Code"]) for entry in mixed["Failed"]] == [
+        ("empty", "EmptyValue"), ("control", "InvalidMessageContents"),
+    ]
+    if "--journal" in sys.argv:
+        fifo = new(name + "-batch-validation.fifo", FifoQueue="true", ContentBasedDeduplication="true")
+        try:
+            client.send_message_batch(QueueUrl=fifo, Entries=[
+                {"Id": item, "MessageBody": body, "MessageGroupId": "fixture"}
+                for item, body in (("kept", "good"), ("empty", ""))
+            ])
+        except ClientError as exc:
+            assert exc.response["Error"] == {
+                "Code": "InvalidParameterValue",
+                "Message": "No Value Found for SendMessageBatchRequestEntry.2.MessageBody.",
+            }
+        else:
+            raise AssertionError("FIFO batch with an empty body succeeded")
+        assert recv(fifo, MaxNumberOfMessages=10) == []
+    print("PASS boto3 batch request errors and atomic refusal")
+
+
 def check_tags_and_fair_queue():
     from botocore.exceptions import ClientError
 
@@ -123,6 +177,7 @@ def check_fifo_and_replay():
     print("PASS boto3 FIFO order, send and receive deduplication, replay and cancellation")
 
 try:
+    check_batch_request_errors()
     check_tags_and_fair_queue()
     import json
     dead=new(name+"-dead")

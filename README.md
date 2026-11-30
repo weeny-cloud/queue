@@ -85,7 +85,7 @@ The endpoint speaks the AWS JSON 1.0 SQS protocol. The checks exercise the AWS C
 | CreateQueue, GetQueueUrl, ListQueues, DeleteQueue, PurgeQueue | Standard queue names, prefix filtering and pagination. Purges and name reuse take effect immediately. |
 | TagQueue, UntagQueue, ListQueueTags | Up to 50 tags per queue. Tags can also be supplied on CreateQueue. |
 | GetQueueAttributes, SetQueueAttributes | Visibility timeout, queue delay, receive wait, retention, maximum size, local dead-letter target, queue ARN and approximate message counts. |
-| SendMessage, SendMessageBatch | Delayed jobs, UTF-8 bodies, string, number and binary message attributes, MD5s, per-entry batch results. |
+| SendMessage, SendMessageBatch | Delayed jobs, UTF-8 bodies, string, number and binary message attributes, MD5s, and typed batch validation errors. Standard batches report empty bodies per entry. FIFO batches refuse an empty body before enqueueing any entry. |
 | ReceiveMessage | Up to ten messages, short or long polling, visibility leases, selected attributes, receipt handles scoped to each delivery. |
 | DeleteMessage, DeleteMessageBatch | A stale receipt cannot delete a subsequent delivery. |
 | ChangeMessageVisibility, ChangeMessageVisibilityBatch | Extend a current lease or make the job immediately eligible again. |

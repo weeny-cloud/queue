@@ -127,33 +127,107 @@ pub(crate) fn queue_name<'a>(op: &str, p: &'a Value) -> Result<&'a str> {
     Ok(name)
 }
 
-pub(crate) fn batch_entries<'a>(op: &str, p: &'a Value) -> Result<&'a Vec<Value>> {
+fn batch_entries<'a>(op: &str, p: &'a Value) -> Result<&'a Vec<Value>> {
     let entries = p["Entries"]
         .as_array()
         .ok_or_else(|| Error::invalid("Expected Entries"))?;
-    if entries.is_empty() || entries.len() > 10 {
-        return Err(Error::invalid("Batch size must be 1..10"));
-    }
-    if op == "SendMessageBatch" && entries.iter().map(message_size).sum::<usize>() > 1_048_576 {
+    if entries.is_empty() {
         return Err(Error::bad(
-            "BatchRequestTooLong",
-            "Combined batch payload exceeds 1 MiB",
+            "EmptyBatchRequest",
+            format!("There should be at least one {op}RequestEntry in the request."),
         ));
+    }
+    if entries.len() > 10 {
+        return Err(Error::bad(
+            "TooManyEntriesInBatchRequest",
+            format!(
+                "Maximum number of entries per request are 10. You have sent {}.",
+                entries.len()
+            ),
+        ));
+    }
+    if op == "SendMessageBatch" {
+        const MAX_BATCH_BYTES: usize = 1_048_576;
+        let size = entries.iter().map(message_size).sum::<usize>();
+        if size > MAX_BATCH_BYTES {
+            return Err(Error::bad(
+                "BatchRequestTooLong",
+                format!(
+                    "Batch requests cannot be longer than {MAX_BATCH_BYTES} bytes. You have sent {size} bytes."
+                ),
+            ));
+        }
     }
     let mut ids = std::collections::HashSet::new();
     for e in entries {
-        let id = text(e, "Id")?;
+        let id = e["Id"].as_str().unwrap_or_default();
         if id.is_empty()
             || id.len() > 80
             || !id
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-            || !ids.insert(id)
         {
-            return Err(Error::invalid("Invalid or repeated batch Id"));
+            return Err(Error::bad(
+                "InvalidBatchEntryId",
+                "A batch entry id can only contain alphanumeric characters, hyphens and underscores. It can be at most 80 letters long.",
+            ));
+        }
+        if !ids.insert(id) {
+            return Err(Error::bad(
+                "BatchEntryIdsNotDistinct",
+                format!("Id {id} repeated."),
+            ));
         }
     }
     Ok(entries)
+}
+
+pub(crate) fn run_batch(
+    op: &str,
+    request: &Value,
+    reject_empty_fifo_batch: bool,
+    mut apply: impl FnMut(&str, &Value) -> Result<Value>,
+) -> Result<Value> {
+    let entries = batch_entries(op, request)?;
+    let sending = op == "SendMessageBatch";
+    if reject_empty_fifo_batch
+        && sending
+        && let Some(index) = entries.iter().position(empty_batch_body)
+    {
+        return Err(Error::invalid(empty_batch_body_message(index)));
+    }
+    let mut successful = Vec::new();
+    let mut failed = Vec::new();
+    let single = op.trim_end_matches("Batch");
+    for (index, entry) in entries.iter().enumerate() {
+        let result = if sending && empty_batch_body(entry) {
+            Err(Error::bad("EmptyValue", empty_batch_body_message(index)))
+        } else {
+            apply(single, entry)
+        };
+        match result {
+            Ok(mut value) => {
+                value["Id"] = entry["Id"].clone();
+                successful.push(value);
+            }
+            Err(error) if error.status == 400 => failed.push(json!({
+                "Id": entry["Id"], "Code": error.code, "Message": error.message, "SenderFault": true
+            })),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(json!({"Successful": successful, "Failed": failed}))
+}
+
+fn empty_batch_body(entry: &Value) -> bool {
+    entry["MessageBody"].is_null() || entry["MessageBody"] == ""
+}
+
+fn empty_batch_body_message(index: usize) -> String {
+    format!(
+        "No Value Found for SendMessageBatchRequestEntry.{}.MessageBody.",
+        index + 1
+    )
 }
 
 // Preserve the stored JSON field names and order used by both engines.
@@ -187,13 +261,20 @@ pub(crate) fn prepare_message<'a>(
         return Err(Error::invalid("FIFO queues use the queue-level delay"));
     }
     let body = text(p, "MessageBody")?;
-    if body.is_empty()
-        || body.chars().any(|c| {
-            !(matches!(c, '\t' | '\n' | '\r')
-                || matches!(c as u32,0x20..=0xd7ff|0xe000..=0xfffd|0x10000..=0x10ffff))
-        })
-    {
+    if body.is_empty() {
         return Err(Error::invalid("Invalid message contents"));
+    }
+    if let Some(c) = body.chars().find(|&c| {
+        !(matches!(c, '\t' | '\n' | '\r')
+            || matches!(c as u32, 0x20..=0xd7ff | 0xe000..=0xfffd | 0x10000..=0x10ffff))
+    }) {
+        return Err(Error::bad(
+            "InvalidMessageContents",
+            format!(
+                "Invalid binary character '#x{:X}' was found in the message body, the set of allowed characters is #x9 | #xA | #xD | [#x20-#xD7FF] | [#xE000-#xFFFD] | [#x10000-#x10FFFF].",
+                c as u32
+            ),
+        ));
     }
     let digest = md5hex(body.as_bytes());
     let attrs = &p["MessageAttributes"];

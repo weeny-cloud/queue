@@ -103,16 +103,16 @@ impl Machine {
             "Cluster mode requires a separate data directory"
         );
         let identity_path = dir.join("raft.identity");
-        // Older voters would silently skip tagged creates when replaying the
-        // log, then snapshot a projection missing the queue and its messages.
-        let current_identity = format!("{identity}\nsqs-parity-v1");
+        // Older voters would replay newer operations with different results.
+        let previous_identity = format!("{identity}\nsqs-parity-v1");
+        let current_identity = format!("{identity}\nsqs-parity-v2");
         let upgrade_identity = match fs::read_to_string(&identity_path) {
             Ok(saved) => {
                 ensure!(
-                    saved == identity || saved == current_identity,
+                    saved == identity || saved == previous_identity || saved == current_identity,
                     "Cluster identity or topology differs from its data directory"
                 );
-                saved == identity
+                saved != current_identity
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
             Err(e) => return Err(e.into()),
@@ -234,14 +234,7 @@ impl RaftStateMachine<Types> for Machine {
                             .journal
                             .as_mut()
                             .expect("opened journal")
-                            .apply_request(
-                                &state.ctx,
-                                &request.op,
-                                &request.args,
-                                state.time,
-                                request.nonce,
-                                request.aws_parity,
-                            );
+                            .apply_request(&state.ctx, &request, state.time);
                         if let Ok(ref answer) = result {
                             state.wake.committed(&request.op, &request.args, answer);
                         }
@@ -338,5 +331,81 @@ impl RaftStateMachine<Types> for Machine {
             meta,
             snapshot: Box::new(tokio::fs::File::from_std(file)),
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openraft::CommittedLeaderId;
+
+    fn record(index: u64, op: &str, args: serde_json::Value, current: bool) -> Entry {
+        let mut request = json!({"op":op,"args":args,"time":100,"nonce":index,"aws_parity":true});
+        if current {
+            request["reject_empty_fifo_batch"] = json!(true);
+        }
+        Entry {
+            log_id: LogId::new(CommittedLeaderId::new(1, 1), index),
+            payload: EntryPayload::Normal(serde_json::from_value(request).unwrap()),
+        }
+    }
+
+    #[tokio::test]
+    async fn upgrades_and_replays_acknowledged_fifo_batch_entries() {
+        let dir = std::env::temp_dir().join(format!("queue-raft-batch-{}", Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("raft.identity"), "test\nsqs-parity-v1").unwrap();
+        let mut machine = Machine::open(
+            &dir,
+            "test",
+            Context {
+                base: "http://localhost".into(),
+                region: "us-east-1".into(),
+            },
+            Waiters::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.join("raft.identity")).unwrap(),
+            "test\nsqs-parity-v2"
+        );
+        let queue = "http://localhost/000000000000/test.fifo";
+        let batch = |body: &str| {
+            json!({"QueueUrl":queue,"Entries":[
+                {"Id":"good","MessageBody":body,"MessageDeduplicationId":body,"MessageGroupId":"group"},
+                {"Id":"empty","MessageBody":"","MessageDeduplicationId":"empty","MessageGroupId":"group"}
+            ]})
+        };
+        let responses = machine
+            .apply([
+                record(
+                    1,
+                    "CreateQueue",
+                    json!({"QueueName":"test.fifo","Attributes":{"FifoQueue":"true"}}),
+                    false,
+                ),
+                record(2, "SendMessageBatch", batch("acknowledged"), false),
+                record(3, "SendMessageBatch", batch("rejected"), true),
+                record(
+                    4,
+                    "ReceiveMessage",
+                    json!({"QueueUrl":queue,"MaxNumberOfMessages":10}),
+                    false,
+                ),
+            ])
+            .await
+            .unwrap();
+        assert_eq!(
+            responses[1].as_ref().unwrap()["Successful"][0]["Id"],
+            "good"
+        );
+        assert_eq!(responses[2].as_ref().unwrap_err().status, 400);
+        let messages = responses[3].as_ref().unwrap()["Messages"]
+            .as_array()
+            .unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0]["Body"], "acknowledged");
+        drop(machine);
+        fs::remove_dir_all(dir).unwrap();
     }
 }

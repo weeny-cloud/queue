@@ -1,8 +1,5 @@
 use crate::{
-    api::{
-        self, Context, attr, batch_entries, defaults, delivery, number, prepare_message,
-        queue_name, text,
-    },
+    api::{self, Context, attr, defaults, delivery, number, prepare_message, queue_name, text},
     db::queue,
     error::{Error, Result},
     segments::Segments,
@@ -152,22 +149,9 @@ impl Context {
                 single(c, s, op, p, q, &a, now)
             }
             "SendMessageBatch" | "DeleteMessageBatch" | "ChangeMessageVisibilityBatch" => {
-                let entries = batch_entries(op, p)?;
-                let mut ok = vec![];
-                let mut failed = vec![];
-                for e in entries {
-                    match single(c, s, op.trim_end_matches("Batch"), e, q, &a, now) {
-                        Ok(mut entry) => {
-                            entry["Id"] = e["Id"].clone();
-                            ok.push(entry);
-                        }
-                        Err(err) if err.status == 400 => {
-                            failed.push(json!({"Id":e["Id"],"Code":err.code,"Message":err.message,"SenderFault":true}));
-                        }
-                        Err(err) => return Err(err),
-                    }
-                }
-                Ok(json!({"Successful":ok,"Failed":failed}))
+                api::run_batch(op, p, false, |operation, entry| {
+                    single(c, s, operation, entry, q, &a, now)
+                })
             }
             _ => Err(Error::bad(
                 "UnsupportedOperation",

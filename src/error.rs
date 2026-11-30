@@ -35,7 +35,28 @@ impl Error {
         }
     }
     pub fn body(&self) -> Value {
-        json!({"__type": self.code, "message": self.message})
+        let code = match self.query_code_prefix() {
+            Some(_) => format!("com.amazonaws.sqs#{}", self.code),
+            None => self.code.clone(),
+        };
+        json!({"__type": code, "message": self.message})
+    }
+
+    pub fn query_error(&self) -> Option<String> {
+        self.query_code_prefix()
+            .map(|prefix| format!("{prefix}{};Sender", self.code))
+    }
+
+    fn query_code_prefix(&self) -> Option<&'static str> {
+        match self.code.as_str() {
+            "EmptyBatchRequest"
+            | "TooManyEntriesInBatchRequest"
+            | "BatchEntryIdsNotDistinct"
+            | "InvalidBatchEntryId"
+            | "BatchRequestTooLong" => Some("AWS.SimpleQueueService."),
+            "InvalidMessageContents" => Some(""),
+            _ => None,
+        }
     }
 }
 #[cfg(feature = "sqlite")]
